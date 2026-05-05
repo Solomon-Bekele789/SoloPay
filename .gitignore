@@ -1,0 +1,15 @@
+# Laravel
+backend/vendor/
+backend/.env
+backend/.env.backup
+backend/storage/logs/
+backend/.phpunit.result.cache
+
+# React
+frontend/node_modules/
+frontend/.env
+frontend/dist/
+
+# System
+.DS_Store
+Thumbs.db
