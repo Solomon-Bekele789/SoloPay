@@ -1,4 +1,334 @@
+import { useState, useEffect } from 'react'
+import { useNavigate } from 'react-router-dom'
+import api from '../api/axios'
+
 function EmployeePortal() {
-  return <div><h1>Employee Portal</h1></div>
+  const navigate = useNavigate()
+  const user = JSON.parse(localStorage.getItem('user') || '{}')
+  const [records, setRecords] = useState([])
+  const [selected, setSelected] = useState(null)
+  const [loading, setLoading] = useState(false)
+
+  useEffect(() => { fetchMyPayslips() }, [])
+
+  const fetchMyPayslips = async () => {
+    setLoading(true)
+    try {
+      const res = await api.get(`/employees?company_id=1`)
+      // Find employee matching logged in user email
+      const emp = res.data.find(e => e.email === user.email)
+      if (emp) {
+        const detail = await api.get(`/employees/${emp.id}`)
+        setRecords(detail.data.salary_records || [])
+      }
+    } catch (err) {
+      console.error(err)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const handleLogout = () => {
+    localStorage.clear()
+    navigate('/login')
+  }
+
+  const totalEarned = records
+    .filter(r => r.payment_status === 'paid')
+    .reduce((sum, r) => sum + Number(r.net_salary), 0)
+
+  return (
+    <div style={s.wrap}>
+      {/* Sidebar */}
+      <div style={s.sidebar}>
+        <div>
+          <div style={s.logo}>💳</div>
+          <div style={s.logoText}>SoloPay</div>
+          <div style={s.userInfo}>
+            <div style={s.avatar}>👤</div>
+            <div>
+              <div style={s.userName}>{user.name}</div>
+              <div style={s.userRole}>Employee</div>
+            </div>
+          </div>
+        </div>
+
+        <div style={s.summaryBox}>
+          <div style={s.summaryLabel}>Total Earned</div>
+          <div style={s.summaryValue}>
+            ETB {totalEarned.toLocaleString()}
+          </div>
+          <div style={s.summaryNote}>{records.filter(r => r.payment_status === 'paid').length} payslips paid</div>
+        </div>
+
+        <button style={s.logoutBtn} onClick={handleLogout}>
+          🚪 Logout
+        </button>
+      </div>
+
+      {/* Main */}
+      <div style={s.main}>
+        {/* Header */}
+        <div style={s.header}>
+          <div>
+            <h1 style={s.pageTitle}>
+              {selected ? 'Payslip Detail' : 'My Payslips'}
+            </h1>
+            <p style={s.pageSub}>
+              {selected
+                ? `Payslip for ${selected.payroll_batch?.month}`
+                : `${records.length} payslip${records.length !== 1 ? 's' : ''} available`}
+            </p>
+          </div>
+          {selected && (
+            <button style={s.backBtn} onClick={() => setSelected(null)}>
+              ← Back
+            </button>
+          )}
+        </div>
+
+        {/* Stats row */}
+        {!selected && (
+          <div style={s.statsRow}>
+            {[
+              { label: 'Total Payslips', value: records.length, color: '#0f3460' },
+              { label: 'Paid', value: records.filter(r => r.payment_status === 'paid').length, color: '#085041' },
+              { label: 'Pending', value: records.filter(r => r.payment_status === 'pending').length, color: '#BA7517' },
+              { label: 'Total Net Earned', value: `ETB ${totalEarned.toLocaleString()}`, color: '#085041' },
+            ].map(stat => (
+              <div key={stat.label} style={s.statCard}>
+                <div style={{ ...s.statValue, color: stat.color }}>{stat.value}</div>
+                <div style={s.statLabel}>{stat.label}</div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Payslip list */}
+        {!selected && (
+          <div style={s.card}>
+            {loading && (
+              <div style={s.empty}>Loading your payslips...</div>
+            )}
+            {!loading && records.length === 0 && (
+              <div style={s.empty}>
+                <div style={{ fontSize: '48px', marginBottom: '12px' }}>📄</div>
+                <p>No payslips yet. Your salary records will appear here after payroll is processed.</p>
+              </div>
+            )}
+            {records.map(record => (
+              <div
+                key={record.id}
+                style={s.payslipRow}
+                onClick={() => setSelected(record)}
+              >
+                <div style={s.payslipLeft}>
+                  <div style={s.payslipIcon}>📄</div>
+                  <div>
+                    <div style={s.payslipMonth}>
+                      {record.payroll_batch?.month || `Payslip #${record.id}`}
+                    </div>
+                    <div style={s.payslipRef}>
+                      Ref: {record.transaction_reference || 'Pending'}
+                    </div>
+                  </div>
+                </div>
+                <div style={s.payslipRight}>
+                  <div style={s.payslipAmount}>
+                    ETB {Number(record.net_salary).toLocaleString()}
+                  </div>
+                  <span style={{
+                    ...s.badge,
+                    background: record.payment_status === 'paid' ? '#e1f5ee' : '#faeeda',
+                    color: record.payment_status === 'paid' ? '#085041' : '#633806',
+                  }}>
+                    {record.payment_status}
+                  </span>
+                  <span style={s.arrow}>→</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Payslip Detail */}
+        {selected && (
+          <div style={s.payslipDetail}>
+            {/* Payslip header */}
+            <div style={s.slipHeader}>
+              <div style={s.slipHeaderLeft}>
+                <div style={{ fontSize: '36px' }}>💳</div>
+                <div>
+                  <div style={s.slipTitle}>SoloPay</div>
+                  <div style={s.slipSub}>Official Payslip</div>
+                </div>
+              </div>
+              <div style={s.slipHeaderRight}>
+                <div style={s.slipMonth}>{selected.payroll_batch?.month}</div>
+                <div style={s.slipRef}>Ref: {selected.transaction_reference || 'Processing'}</div>
+              </div>
+            </div>
+
+            {/* Employee info */}
+            <div style={s.slipSection}>
+              <div style={s.slipSectionTitle}>Employee Information</div>
+              <div style={s.slipGrid}>
+                <div style={s.slipRow}>
+                  <span style={s.slipKey}>Name</span>
+                  <span style={s.slipVal}>{user.name}</span>
+                </div>
+                <div style={s.slipRow}>
+                  <span style={s.slipKey}>Email</span>
+                  <span style={s.slipVal}>{user.email}</span>
+                </div>
+                <div style={s.slipRow}>
+                  <span style={s.slipKey}>Status</span>
+                  <span style={{
+                    ...s.badge,
+                    background: selected.payment_status === 'paid' ? '#e1f5ee' : '#faeeda',
+                    color: selected.payment_status === 'paid' ? '#085041' : '#633806',
+                  }}>
+                    {selected.payment_status}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Earnings */}
+            <div style={s.slipSection}>
+              <div style={s.slipSectionTitle}>Earnings</div>
+              <div style={s.slipGrid}>
+                {[
+                  { label: 'Basic Salary', value: selected.basic_salary },
+                  { label: 'Transport Allowance', value: selected.transport_allowance },
+                  { label: 'Housing Allowance', value: selected.housing_allowance },
+                  { label: 'Position Allowance', value: selected.position_allowance },
+                ].map(item => (
+                  <div key={item.label} style={s.slipRow}>
+                    <span style={s.slipKey}>{item.label}</span>
+                    <span style={s.slipVal}>ETB {Number(item.value).toLocaleString()}</span>
+                  </div>
+                ))}
+                <div style={{ ...s.slipRow, ...s.slipTotal }}>
+                  <span style={s.slipKey}>Gross Salary</span>
+                  <span style={{ ...s.slipVal, fontWeight: '700' }}>
+                    ETB {Number(selected.gross_salary).toLocaleString()}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Deductions */}
+            <div style={s.slipSection}>
+              <div style={s.slipSectionTitle}>Deductions</div>
+              <div style={s.slipGrid}>
+                {[
+                  { label: 'Income Tax (PAYE)', value: selected.income_tax, color: '#e53e3e' },
+                  { label: 'Employee Pension (7%)', value: selected.employee_pension, color: '#e53e3e' },
+                ].map(item => (
+                  <div key={item.label} style={s.slipRow}>
+                    <span style={s.slipKey}>{item.label}</span>
+                    <span style={{ ...s.slipVal, color: item.color }}>
+                      - ETB {Number(item.value).toLocaleString()}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Employer contribution */}
+            <div style={s.slipSection}>
+              <div style={s.slipSectionTitle}>Employer Contribution</div>
+              <div style={s.slipGrid}>
+                <div style={s.slipRow}>
+                  <span style={s.slipKey}>Employer Pension (11%)</span>
+                  <span style={{ ...s.slipVal, color: '#085041' }}>
+                    ETB {Number(selected.employer_pension).toLocaleString()}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Net pay */}
+            <div style={s.netPayBox}>
+              <div style={s.netLabel}>Net Pay</div>
+              <div style={s.netValue}>
+                ETB {Number(selected.net_salary).toLocaleString()}
+              </div>
+              <div style={s.netNote}>
+                Deposited to your bank account
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  )
 }
+
+const s = {
+  wrap: { display: 'flex', minHeight: '100vh', background: '#f5f6fa' },
+  sidebar: {
+    width: '240px',
+    background: 'linear-gradient(180deg, #1a1a2e 0%, #0f3460 100%)',
+    display: 'flex', flexDirection: 'column',
+    justifyContent: 'space-between',
+    padding: '24px 16px', flexShrink: 0,
+  },
+  logo: { fontSize: '32px', textAlign: 'center' },
+  logoText: { fontSize: '20px', fontWeight: '700', color: '#fff', textAlign: 'center', marginBottom: '24px' },
+  userInfo: { display: 'flex', alignItems: 'center', gap: '10px', background: 'rgba(255,255,255,0.1)', borderRadius: '10px', padding: '10px', marginBottom: '8px' },
+  avatar: { fontSize: '24px' },
+  userName: { fontSize: '13px', fontWeight: '600', color: '#fff' },
+  userRole: { fontSize: '11px', color: 'rgba(255,255,255,0.6)' },
+  summaryBox: { background: 'rgba(255,255,255,0.1)', borderRadius: '12px', padding: '16px', textAlign: 'center', flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center', margin: '16px 0' },
+  summaryLabel: { fontSize: '11px', color: 'rgba(255,255,255,0.6)', textTransform: 'uppercase', letterSpacing: '0.06em' },
+  summaryValue: { fontSize: '20px', fontWeight: '700', color: '#fff', margin: '6px 0' },
+  summaryNote: { fontSize: '12px', color: 'rgba(255,255,255,0.5)' },
+  logoutBtn: { display: 'flex', alignItems: 'center', gap: '8px', padding: '10px 14px', borderRadius: '8px', border: 'none', background: 'rgba(255,255,255,0.08)', color: 'rgba(255,255,255,0.7)', fontSize: '14px', cursor: 'pointer', width: '100%' },
+  main: { flex: 1, padding: '32px', overflow: 'auto' },
+  header: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '24px', flexWrap: 'wrap', gap: '12px' },
+  pageTitle: { fontSize: '22px', fontWeight: '700', color: '#1a1a2e', margin: 0 },
+  pageSub: { fontSize: '13px', color: '#888', marginTop: '2px' },
+  backBtn: { padding: '8px 16px', background: '#f0f0f0', border: 'none', borderRadius: '8px', cursor: 'pointer', fontSize: '13px', fontWeight: '500' },
+  statsRow: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))', gap: '16px', marginBottom: '20px' },
+  statCard: { background: '#fff', borderRadius: '12px', padding: '20px', boxShadow: '0 1px 4px rgba(0,0,0,0.08)', textAlign: 'center' },
+  statValue: { fontSize: '20px', fontWeight: '700', marginBottom: '4px' },
+  statLabel: { fontSize: '12px', color: '#888' },
+  card: { background: '#fff', borderRadius: '12px', boxShadow: '0 1px 4px rgba(0,0,0,0.08)', overflow: 'hidden' },
+  empty: { padding: '60px 24px', textAlign: 'center', color: '#888', fontSize: '14px' },
+  payslipRow: {
+    display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+    padding: '16px 20px', borderBottom: '1px solid #f8f9fa',
+    cursor: 'pointer', transition: 'background 0.15s',
+  },
+  payslipLeft: { display: 'flex', alignItems: 'center', gap: '14px' },
+  payslipIcon: { fontSize: '28px' },
+  payslipMonth: { fontSize: '14px', fontWeight: '500', color: '#1a1a2e' },
+  payslipRef: { fontSize: '12px', color: '#888', marginTop: '2px' },
+  payslipRight: { display: 'flex', alignItems: 'center', gap: '12px' },
+  payslipAmount: { fontSize: '15px', fontWeight: '700', color: '#085041' },
+  arrow: { color: '#888', fontSize: '16px' },
+  badge: { padding: '3px 10px', borderRadius: '20px', fontSize: '11px', fontWeight: '500' },
+  payslipDetail: { background: '#fff', borderRadius: '12px', boxShadow: '0 1px 4px rgba(0,0,0,0.08)', overflow: 'hidden' },
+  slipHeader: { background: 'linear-gradient(135deg, #1a1a2e, #0f3460)', padding: '24px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' },
+  slipHeaderLeft: { display: 'flex', alignItems: 'center', gap: '12px' },
+  slipTitle: { fontSize: '20px', fontWeight: '700', color: '#fff' },
+  slipSub: { fontSize: '12px', color: 'rgba(255,255,255,0.6)' },
+  slipHeaderRight: { textAlign: 'right' },
+  slipMonth: { fontSize: '16px', fontWeight: '600', color: '#fff' },
+  slipRef: { fontSize: '12px', color: 'rgba(255,255,255,0.6)', marginTop: '4px' },
+  slipSection: { padding: '20px 24px', borderBottom: '1px solid #f0f0f0' },
+  slipSectionTitle: { fontSize: '12px', fontWeight: '600', color: '#888', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: '12px' },
+  slipGrid: { display: 'flex', flexDirection: 'column', gap: '8px' },
+  slipRow: { display: 'flex', justifyContent: 'space-between', alignItems: 'center' },
+  slipTotal: { paddingTop: '8px', borderTop: '1px solid #f0f0f0', marginTop: '4px' },
+  slipKey: { fontSize: '13px', color: '#666' },
+  slipVal: { fontSize: '13px', color: '#1a1a2e' },
+  netPayBox: { background: 'linear-gradient(135deg, #085041, #1D9E75)', padding: '28px 24px', textAlign: 'center' },
+  netLabel: { fontSize: '13px', color: 'rgba(255,255,255,0.8)', textTransform: 'uppercase', letterSpacing: '0.08em' },
+  netValue: { fontSize: '32px', fontWeight: '700', color: '#fff', margin: '8px 0' },
+  netNote: { fontSize: '13px', color: 'rgba(255,255,255,0.7)' },
+}
+
 export default EmployeePortal
