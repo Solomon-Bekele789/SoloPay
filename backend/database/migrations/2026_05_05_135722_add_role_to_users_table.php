@@ -9,16 +9,19 @@ return new class extends Migration
     public function up(): void
     {
         Schema::table('users', function (Blueprint $table) {
-            $table->enum('role', ['hr', 'bank_officer', 'employee', 'admin'])
-                  ->default('hr')
-                  ->after('email');
+            if (!Schema::hasColumn('users', 'company_id')) {
+                $table->foreignId('company_id')->nullable()->constrained()->nullOnDelete();
+            }
         });
     }
 
     public function down(): void
     {
         Schema::table('users', function (Blueprint $table) {
-            $table->dropColumn('role');
+            if (Schema::hasColumn('users', 'company_id')) {
+                $table->dropForeign(['company_id']);
+                $table->dropColumn('company_id');
+            }
         });
     }
 };
