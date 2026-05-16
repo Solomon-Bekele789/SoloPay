@@ -1,91 +1,69 @@
-import { useState } from "react";
-import { useNavigate, Link } from "react-router-dom";
-import api from "../api/axios";
+import { useState } from 'react'
+import { useNavigate, Link } from 'react-router-dom'
+import api from '../api/axios'
 
 function Login() {
-  const navigate = useNavigate();
-
-  const [form, setForm] = useState({
-    email: "",
-    password: "",
-  });
-
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(false);
+  const navigate = useNavigate()
+  const [form, setForm] = useState({ email: '', password: '' })
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(false)
 
   const handleChange = (e) => {
-    setForm({
-      ...form,
-      [e.target.name]: e.target.value,
-    });
-  };
+    setForm({ ...form, [e.target.name]: e.target.value })
+  }
 
-  // Updated Login Function
-  const handleLogin = async (e) => {
-    e.preventDefault();
-
-    setLoading(true);
-    setError("");
-
+  const handleSubmit = async (e) => {
+    e.preventDefault()
+    setLoading(true)
+    setError('')
     try {
-      const res = await api.post("/login", {
-        email: form.email,
-        password: form.password,
-      });
-
-      const { token, user } = res.data;
-
-      localStorage.setItem("token", token);
-      localStorage.setItem("user", JSON.stringify(user));
-
-      // Role-based redirect
-      if (user.role === "hr") {
-        navigate("/hr/dashboard");
-      } else if (user.role === "bank_officer") {
-        navigate("/bank/dashboard");
-      } else {
-        navigate("/employee/portal");
-      }
-
+      const res = await api.post('/login', form)
+      localStorage.setItem('token', res.data.token)
+      localStorage.setItem('user', JSON.stringify(res.data.user))
+      const role = res.data.user.role
+      if (role === 'hr') navigate('/hr/dashboard')
+      else if (role === 'bank_officer') navigate('/bank/dashboard')
+      else navigate('/employee/portal')
     } catch (err) {
-      setError(
-        err.response?.data?.message ||
-        "Invalid email or password"
-      );
+      setError(err.response?.data?.message || 'Invalid email or password')
     } finally {
-      setLoading(false);
+      setLoading(false)
     }
-  };
+  }
 
   return (
-    <div style={styles.container}>
-      <div style={styles.card}>
+    <div style={s.page}>
+      <div style={s.card}>
 
-        <div style={styles.logo}>💳</div>
+        {/* Logo */}
+        <div style={s.logoRow}>
+          <span style={s.logoIcon}>💳</span>
+          <span style={s.logoText}>SoloPay</span>
+        </div>
+        <p style={s.subtitle}>Digital Payroll Platform</p>
 
-        <h1 style={styles.title}>
-          SoloPay
-        </h1>
+        {/* Role info badges */}
+        <div style={s.rolesRow}>
+          {[
+            { icon: '🏢', label: 'HR Manager' },
+            { icon: '🏦', label: 'Bank Officer' },
+            { icon: '👤', label: 'Employee' },
+          ].map(r => (
+            <div key={r.label} style={s.roleBadge}>
+              <span>{r.icon}</span>
+              <span style={s.roleLabel}>{r.label}</span>
+            </div>
+          ))}
+        </div>
+        <p style={s.rolesNote}>All users sign in from this page</p>
 
-        <p style={styles.subtitle}>
-          Digital Payroll Platform
-        </p>
+        {error && <div style={s.error}>{error}</div>}
 
-        {error && (
-          <div style={styles.error}>
-            {error}
-          </div>
-        )}
-
-        <form onSubmit={handleLogin}>
-
-          <div style={styles.field}>
-            <label style={styles.label}>
-              Email
-            </label>
-
+        <form onSubmit={handleSubmit}>
+          <div style={s.field}>
+            <label style={s.label}>Email Address</label>
             <input
-              style={styles.input}
+              style={s.input}
               type="email"
               name="email"
               value={form.email}
@@ -94,14 +72,10 @@ function Login() {
               required
             />
           </div>
-
-          <div style={styles.field}>
-            <label style={styles.label}>
-              Password
-            </label>
-
+          <div style={s.field}>
+            <label style={s.label}>Password</label>
             <input
-              style={styles.input}
+              style={s.input}
               type="password"
               name="password"
               value={form.password}
@@ -110,130 +84,83 @@ function Login() {
               required
             />
           </div>
-
-          <button
-            style={styles.button}
-            type="submit"
-            disabled={loading}
-          >
-            {loading ? "Signing in..." : "Sign In"}
+          <button style={s.btn} type="submit" disabled={loading}>
+            {loading ? 'Signing in...' : 'Sign In'}
           </button>
-
         </form>
 
-        {/* Register Link */}
-        <p
-          style={{
-            textAlign: "center",
-            fontSize: 13,
-            color: "#6b7280",
-            marginTop: 20,
-          }}
-        >
-          Don't have an account?{" "}
+        <div style={s.divider}></div>
 
-          <Link
-            to="/register"
-            style={{
-              color: "#10b981",
-              fontWeight: 600,
-              textDecoration: "none",
-            }}
-          >
-            Register your company
-          </Link>
+        <p style={s.registerNote}>
+          Are you a company?{' '}
+          <Link to="/register" style={s.link}>Register your company here</Link>
         </p>
 
       </div>
     </div>
-  );
+  )
 }
 
-const styles = {
-  container: {
-    minHeight: "100vh",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    background:
-      "linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%)",
+const s = {
+  page: {
+    minHeight: '100vh',
+    display: 'flex', alignItems: 'center', justifyContent: 'center',
+    background: 'linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%)',
+    padding: '20px',
   },
-
   card: {
-    background: "#fff",
-    borderRadius: "16px",
-    padding: "40px",
-    width: "100%",
-    maxWidth: "400px",
-    boxShadow: "0 20px 60px rgba(0,0,0,0.3)",
-    textAlign: "center",
+    background: '#fff', borderRadius: '20px',
+    padding: '40px', width: '100%', maxWidth: '420px',
+    boxShadow: '0 20px 60px rgba(0,0,0,0.3)',
   },
-
-  logo: {
-    fontSize: "48px",
-    marginBottom: "8px",
+  logoRow: {
+    display: 'flex', alignItems: 'center',
+    justifyContent: 'center', gap: '10px', marginBottom: '4px',
   },
-
-  title: {
-    fontSize: "28px",
-    fontWeight: "700",
-    color: "#1a1a2e",
-    margin: "0",
+  logoIcon: { fontSize: '36px' },
+  logoText: { fontSize: '26px', fontWeight: '700', color: '#1a1a2e' },
+  subtitle: { textAlign: 'center', color: '#888', fontSize: '13px', marginBottom: '20px' },
+  rolesRow: {
+    display: 'flex', gap: '8px', justifyContent: 'center', marginBottom: '6px',
   },
-
-  subtitle: {
-    fontSize: "14px",
-    color: "#888",
-    marginBottom: "28px",
-    marginTop: "4px",
+  roleBadge: {
+    display: 'flex', alignItems: 'center', gap: '5px',
+    background: '#f5f6fa', borderRadius: '20px',
+    padding: '5px 12px', fontSize: '12px',
   },
-
+  roleLabel: { color: '#555', fontWeight: '500' },
+  rolesNote: {
+    textAlign: 'center', fontSize: '11px',
+    color: '#aaa', marginBottom: '20px',
+  },
   error: {
-    background: "#fff0f0",
-    color: "#e53e3e",
-    padding: "10px 16px",
-    borderRadius: "8px",
-    marginBottom: "16px",
-    fontSize: "14px",
+    background: '#fff0f0', color: '#e53e3e',
+    padding: '10px 14px', borderRadius: '8px',
+    marginBottom: '16px', fontSize: '13px',
   },
-
-  field: {
-    marginBottom: "16px",
-    textAlign: "left",
-  },
-
+  field: { marginBottom: '16px' },
   label: {
-    display: "block",
-    fontSize: "13px",
-    fontWeight: "500",
-    marginBottom: "6px",
-    color: "#444",
+    display: 'block', fontSize: '13px',
+    fontWeight: '500', marginBottom: '6px', color: '#444',
   },
-
   input: {
-    width: "100%",
-    padding: "10px 14px",
-    border: "1.5px solid #e2e8f0",
-    borderRadius: "8px",
-    fontSize: "14px",
-    outline: "none",
-    transition: "border-color 0.2s",
-    boxSizing: "border-box",
+    width: '100%', padding: '11px 14px',
+    border: '1.5px solid #e2e8f0', borderRadius: '8px',
+    fontSize: '14px', outline: 'none', boxSizing: 'border-box',
   },
-
-  button: {
-    width: "100%",
-    padding: "12px",
-    background:
-      "linear-gradient(135deg, #0f3460, #1a1a2e)",
-    color: "#fff",
-    border: "none",
-    borderRadius: "8px",
-    fontSize: "15px",
-    fontWeight: "600",
-    cursor: "pointer",
-    marginTop: "8px",
+  btn: {
+    width: '100%', padding: '12px',
+    background: 'linear-gradient(135deg, #0f3460, #1a1a2e)',
+    color: '#fff', border: 'none', borderRadius: '8px',
+    fontSize: '15px', fontWeight: '600', cursor: 'pointer',
   },
-};
+  divider: {
+    height: '1px', background: '#f0f0f0', margin: '20px 0',
+  },
+  registerNote: {
+    textAlign: 'center', fontSize: '13px', color: '#666', margin: 0,
+  },
+  link: { color: '#0f3460', fontWeight: '600', textDecoration: 'none' },
+}
 
-export default Login;
+export default Login
