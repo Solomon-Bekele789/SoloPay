@@ -9,8 +9,11 @@ return new class extends Migration
     public function up(): void
     {
         Schema::table('users', function (Blueprint $table) {
+            if (!Schema::hasColumn('users', 'role')) {
+                $table->string('role')->default('employee')->after('password');
+            }
             if (!Schema::hasColumn('users', 'company_id')) {
-                $table->foreignId('company_id')->nullable()->constrained()->nullOnDelete();
+                $table->foreignId('company_id')->nullable()->constrained()->nullOnDelete()->after('role');
             }
         });
     }
@@ -21,6 +24,9 @@ return new class extends Migration
             if (Schema::hasColumn('users', 'company_id')) {
                 $table->dropForeign(['company_id']);
                 $table->dropColumn('company_id');
+            }
+            if (Schema::hasColumn('users', 'role')) {
+                $table->dropColumn('role');
             }
         });
     }
