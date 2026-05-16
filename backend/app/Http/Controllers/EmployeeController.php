@@ -16,27 +16,41 @@ class EmployeeController extends Controller
         return response()->json($employees);
     }
 
-    public function store(Request $request)
-    {
-        $request->validate([
-            'company_id'          => 'required|exists:companies,id',
-            'full_name'           => 'required|string',
-            'email'               => 'required|email|unique:employees',
-            'phone'               => 'required|string',
-            'position'            => 'required|string',
-            'department'          => 'required|string',
-            'bank_name'           => 'required|string',
-            'bank_account_number' => 'required|string',
-            'basic_salary'        => 'required|numeric|min:0',
+   public function store(Request $request)
+{
+    $request->validate([
+        'company_id'          => 'required|exists:companies,id',
+        'full_name'           => 'required|string',
+        'email'               => 'required|email|unique:employees',
+        'phone'               => 'required|string',
+        'position'            => 'required|string',
+        'department'          => 'required|string',
+        'bank_name'           => 'required|string',
+        'bank_account_number' => 'required|string',
+        'basic_salary'        => 'required|numeric|min:0',
+    ]);
+
+    // Create the employee record
+    $employee = Employee::create($request->all());
+
+    // Automatically create a login account for the employee
+    $userExists = \App\Models\User::where('email', $request->email)->exists();
+
+    if (!$userExists) {
+        \App\Models\User::create([
+            'name'       => $request->full_name,
+            'email'      => $request->email,
+            'password'   => \Illuminate\Support\Facades\Hash::make('password123'),
+            'role'       => 'employee',
+            'company_id' => $request->company_id,
         ]);
-
-        $employee = Employee::create($request->all());
-
-        return response()->json([
-            'message'  => 'Employee added successfully',
-            'employee' => $employee,
-        ], 201);
     }
+
+    return response()->json([
+        'message'  => 'Employee added successfully. Login credentials: email is their work email, default password is password123',
+        'employee' => $employee,
+    ], 201);
+}
 
     public function show(Employee $employee)
     {
