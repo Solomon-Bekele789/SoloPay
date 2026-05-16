@@ -19,7 +19,7 @@ function EmployeePortal() {
   const fetchMyPayslips = async () => {
     setLoading(true)
     try {
-      const res = await api.get(`/employees?company_id=${user.company_id || 1}`)
+      const res = await api.get(`/employees?company_id=${user.company_id}`)
       const emp = res.data.find(e => e.email === user.email)
       if (emp) {
         const detail = await api.get(`/employees/${emp.id}`)

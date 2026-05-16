@@ -6,17 +6,18 @@ function HRDashboard() {
   const navigate = useNavigate()
   const user = JSON.parse(localStorage.getItem('user') || '{}')
 
+  const companyId = user.company_id
+
   const [activeTab, setActiveTab] = useState('employees')
   const [employees, setEmployees] = useState([])
   const [batches, setBatches] = useState([])
   const [preview, setPreview] = useState(null)
   const [loading, setLoading] = useState(false)
   const [message, setMessage] = useState('')
-  const [companyId, setCompanyId] = useState(1)
 
   const [showAddEmployee, setShowAddEmployee] = useState(false)
   const [employeeForm, setEmployeeForm] = useState({
-    company_id: 1,
+    company_id: user.company_id,
     full_name: '', email: '', phone: '',
     position: '', department: '',
     bank_name: '', bank_account_number: '',
@@ -58,10 +59,10 @@ function HRDashboard() {
     setLoading(true)
     try {
       await api.post('/employees', employeeForm)
-      setMessage('Employee added successfully!')
+      setMessage(`Employee added successfully! Login credentials — Email: ${employeeForm.email} | Default Password: password123`)
       setShowAddEmployee(false)
       setEmployeeForm({
-        company_id: 1, full_name: '', email: '', phone: '',
+        company_id: user.company_id, full_name: '', email: '', phone: '',
         position: '', department: '', bank_name: '',
         bank_account_number: '', basic_salary: '',
         transport_allowance: '0', housing_allowance: '0',
