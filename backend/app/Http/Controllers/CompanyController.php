@@ -7,52 +7,99 @@ use Illuminate\Http\Request;
 
 class CompanyController extends Controller
 {
-    public function index()
+    /**
+     * Return only the authenticated HR user's own company.
+     * Prevents HR users from seeing other companies' data (fix 2.5).
+     */
+    public function index(Request $request)
     {
-        return response()->json(Company::all());
+        $company = Company::where('id', $request->user()->company_id)->first();
+
+        if (!$company) {
+            return response()->json(['message' => 'Company not found.'], 404);
+        }
+
+        return response()->json($company);
     }
 
+    /**
+     * Company creation is handled during registration (AuthController::register).
+     * This endpoint is intentionally disabled to prevent duplicate company creation.
+     */
     public function store(Request $request)
     {
-        $request->validate([
-            'name'                => 'required|string',
-            'email'               => 'required|email|unique:companies',
-            'phone'               => 'required|string',
-            'address'             => 'required|string',
-            'tin_number'          => 'required|string|unique:companies',
-            'bank_name'           => 'required|string',
-            'bank_account_number' => 'required|string',
-        ]);
-
-        $company = Company::create($request->all());
-
         return response()->json([
-            'message' => 'Company registered successfully',
-            'company' => $company,
-        ], 201);
+            'message' => 'Company registration is done via /register. This endpoint is disabled.',
+        ], 405);
     }
 
-    public function show(Company $company)
+    /**
+     * Show a single company — only if it belongs to the authenticated user.
+     */
+    public function show(Request $request, Company $company)
     {
+        $this->authorizeCompany($request, $company);
+
         return response()->json($company->load('employees'));
     }
 
+    /**
+     * Update company details — strict validation, no mass-assignment (fix 2.4).
+     * Only the HR user's own company can be updated.
+     */
     public function update(Request $request, Company $company)
     {
-        $company->update($request->all());
+        $this->authorizeCompany($request, $company);
+
+        $validated = $request->validate([
+            'name'                => 'sometimes|required|string|max:255',
+            'phone'               => 'sometimes|required|string|max:20',
+            'address'             => 'sometimes|required|string|max:255',
+            'industry'            => 'sometimes|required|string|max:100',
+            'city'                => 'sometimes|required|string|max:100',
+            'bank_name'           => 'sometimes|required|string|max:100',
+            'bank_account_number' => 'sometimes|required|string|max:50',
+            'logo_url'            => 'sometimes|nullable|url|max:500',
+
+            // email and tin_number changes must be unique but exclude current record
+            'email'      => 'sometimes|required|email|unique:companies,email,' . $company->id,
+            'tin_number' => 'sometimes|required|string|unique:companies,tin_number,' . $company->id,
+
+            // status and id are NOT accepted — HR cannot change their own company status
+        ]);
+
+        $company->update($validated);
 
         return response()->json([
-            'message' => 'Company updated successfully',
-            'company' => $company,
+            'message' => 'Company updated successfully.',
+            'company' => $company->fresh(),
         ]);
     }
 
-    public function destroy(Company $company)
+    /**
+     * Soft-suspend a company instead of hard-deleting it.
+     * Only the HR user's own company can be affected.
+     * Hard delete is intentionally prevented — financial records must be preserved.
+     */
+    public function destroy(Request $request, Company $company)
     {
-        $company->delete();
+        $this->authorizeCompany($request, $company);
+
+        $company->update(['status' => 'suspended']);
 
         return response()->json([
-            'message' => 'Company deleted successfully',
+            'message' => 'Company suspended. All records have been preserved.',
         ]);
+    }
+
+    /**
+     * Ownership guard — abort with 403 if the company doesn't belong to this user.
+     * Called at the start of every method that touches a specific company.
+     */
+    private function authorizeCompany(Request $request, Company $company): void
+    {
+        if ($request->user()->company_id !== $company->id) {
+            abort(403, 'You do not have permission to access this company.');
+        }
     }
 }
