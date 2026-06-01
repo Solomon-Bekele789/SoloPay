@@ -22,6 +22,10 @@ class Employee extends Model
         'status',
     ];
 
+    protected $casts = [
+        'bank_account_number' => 'encrypted',
+    ];
+
     public function company()
     {
         return $this->belongsTo(Company::class);

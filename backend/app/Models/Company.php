@@ -18,7 +18,14 @@ class Company extends Model
         'address',
         'phone',
         'email',
+        'bank_name',
+        'bank_account_number',
         'logo_url',
+        'status',
+    ];
+
+    protected $casts = [
+        'bank_account_number' => 'encrypted',
     ];
 
     public function users()
