@@ -2,7 +2,6 @@
 
 namespace Database\Seeders;
 
-use App\Models\User;
 use Illuminate\Database\Console\Seeds\WithoutModelEvents;
 use Illuminate\Database\Seeder;
 
@@ -10,13 +9,12 @@ class DatabaseSeeder extends Seeder
 {
     use WithoutModelEvents;
 
-    /**
-     * Seed the application's database.
-     */
-   public function run(): void
-{
-    $this->call([
-        TaxBracketSeeder::class,
-    ]);
-}
+    public function run(): void
+    {
+        $this->call([
+            TaxBracketSeeder::class,   // Ethiopian PAYE tax brackets (required first)
+            BankOfficerSeeder::class,  // Admin + bank officer accounts
+            TestDataSeeder::class,     // Companies, HR, employees, payroll batches
+        ]);
+    }
 }

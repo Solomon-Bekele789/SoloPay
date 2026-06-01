@@ -23,7 +23,13 @@ class TaxBracketSeeder extends Seeder
     ];
 
     foreach ($brackets as $bracket) {
-        \App\Models\TaxBracket::create($bracket);
+        // firstOrCreate prevents duplicates when db:seed is run more than once
+        \App\Models\TaxBracket::firstOrCreate(
+            ['min_income' => $bracket['min_income']], // match key
+            $bracket                                   // values to set if creating
+        );
     }
+
+    $this->command->info('  ✅ Ethiopian PAYE tax brackets seeded (' . count($brackets) . ' brackets).');
 }
 }
