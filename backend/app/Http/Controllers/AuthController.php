@@ -5,9 +5,13 @@ namespace App\Http\Controllers;
 
 use App\Models\Company;
 use App\Models\User;
+use Illuminate\Auth\Events\PasswordReset;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Password;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 class AuthController extends Controller
@@ -66,6 +70,7 @@ class AuthController extends Controller
                 'role'       => $user->role,
                 'company_id' => $user->company_id,
                 'company'    => $company->name,
+                'company_name'=> $company->name,
             ],
         ], 201);
     }
@@ -99,6 +104,7 @@ class AuthController extends Controller
                 'role'       => $user->role,
                 'company_id' => $user->company_id,
                 'company'    => $company?->name,
+                'company_name'=> $company?->name,
             ],
         ]);
     }
@@ -113,5 +119,89 @@ class AuthController extends Controller
         return response()->json([
             'message' => 'Logged out successfully.',
         ]);
+    }
+
+    /**
+     * Return the authenticated user's profile.
+     */
+    public function me(Request $request)
+    {
+        $user    = $request->user();
+        $company = $user->company;
+
+        return response()->json([
+            'id'         => $user->id,
+            'name'       => $user->name,
+            'email'      => $user->email,
+            'role'       => $user->role,
+            'company_id' => $user->company_id,
+            'company'    => $company?->name,
+            'company_name'=> $company?->name,
+        ]);
+    }
+
+    /**
+     * Forgot password — generate a reset token and send it (fix 3.5).
+     * Rate limited by the 'login' limiter (5/min per email+IP) set in bootstrap/app.php.
+     * Until email is configured, the token is logged to storage/logs/laravel.log.
+     */
+    public function forgotPassword(Request $request)
+    {
+        $request->validate([
+            'email' => 'required|email',
+        ]);
+
+        $status = Password::sendResetLink(
+            $request->only('email')
+        );
+
+        // Always return the same message regardless of whether the email exists.
+        // This prevents user enumeration — attackers can't probe which emails are registered.
+        if ($status === Password::RESET_LINK_SENT) {
+            Log::info('Password reset link requested', ['email' => $request->email]);
+        }
+
+        return response()->json([
+            'message' => 'If an account with that email exists, a password reset link has been sent.',
+        ]);
+    }
+
+    /**
+     * Reset password using the token from the reset email (fix 3.5).
+     * Token is validated and consumed by Laravel's Password broker.
+     */
+    public function resetPassword(Request $request)
+    {
+        $request->validate([
+            'token'                 => 'required|string',
+            'email'                 => 'required|email',
+            'password'              => 'required|string|min:8|confirmed',
+            'password_confirmation' => 'required',
+        ]);
+
+        $status = Password::reset(
+            $request->only('email', 'password', 'password_confirmation', 'token'),
+            function (User $user, string $password) {
+                $user->forceFill([
+                    'password'       => Hash::make($password),
+                    'remember_token' => Str::random(60),
+                ])->save();
+
+                // Revoke all existing tokens so old sessions are invalidated
+                $user->tokens()->delete();
+
+                event(new PasswordReset($user));
+            }
+        );
+
+        if ($status === Password::PASSWORD_RESET) {
+            return response()->json([
+                'message' => 'Password reset successfully. Please log in with your new password.',
+            ]);
+        }
+
+        return response()->json([
+            'message' => 'Invalid or expired reset token. Please request a new password reset link.',
+        ], 422);
     }
 }
