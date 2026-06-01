@@ -18,11 +18,18 @@ function Login() {
     setError('')
     try {
       const res = await api.post('/login', form)
-      localStorage.setItem('token', res.data.token)
-      localStorage.setItem('user', JSON.stringify(res.data.user))
-      const role = res.data.user.role
+      const { token, user } = res.data
+      localStorage.setItem('token', token)
+      // Store company_name separately so it stays consistent
+      // even if the company name changes between sessions (fix 5.3)
+      localStorage.setItem('user', JSON.stringify({
+        ...user,
+        company_name: user.company,  // keep both for backward compat
+      }))
+      const role = user.role
       if (role === 'hr') navigate('/hr/dashboard')
       else if (role === 'bank_officer') navigate('/bank/dashboard')
+      else if (role === 'admin') navigate('/admin/dashboard')
       else navigate('/employee/portal')
     } catch (err) {
       setError(err.response?.data?.message || 'Invalid email or password')
@@ -71,6 +78,9 @@ function Login() {
               placeholder="you@company.com"
               required
             />
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '4px' }}>
+            <Link to="/forgot-password" style={{ ...s.link, fontSize: '12px' }}>Forgot password?</Link>
           </div>
           <div style={s.field}>
             <label style={s.label}>Password</label>

@@ -17,7 +17,6 @@ function HRDashboard() {
 
   const [showAddEmployee, setShowAddEmployee] = useState(false)
   const [employeeForm, setEmployeeForm] = useState({
-    company_id: user.company_id,
     full_name: '', email: '', phone: '',
     position: '', department: '',
     bank_name: '', bank_account_number: '',
@@ -29,7 +28,8 @@ function HRDashboard() {
 
   const fetchEmployees = async () => {
     try {
-      const res = await api.get(`/employees?company_id=${companyId}`)
+      // Backend scopes to authenticated user's company — no query param needed (fix 3.4)
+      const res = await api.get('/employees')
       setEmployees(res.data)
     } catch (err) {
       console.error(err)
@@ -38,7 +38,8 @@ function HRDashboard() {
 
   const fetchBatches = async () => {
     try {
-      const res = await api.get(`/payroll?company_id=${companyId}`)
+      // Backend scopes to authenticated user's company — no query param needed (fix 3.4)
+      const res = await api.get('/payroll')
       setBatches(res.data)
     } catch (err) {
       console.error(err)
@@ -59,10 +60,10 @@ function HRDashboard() {
     setLoading(true)
     try {
       await api.post('/employees', employeeForm)
-      setMessage(`Employee added successfully! Login credentials — Email: ${employeeForm.email} | Default Password: password123`)
+      setMessage(`✅ Employee ${employeeForm.full_name} added successfully! Their login credentials will be sent to ${employeeForm.email}.`)
       setShowAddEmployee(false)
       setEmployeeForm({
-        company_id: user.company_id, full_name: '', email: '', phone: '',
+        full_name: '', email: '', phone: '',
         position: '', department: '', bank_name: '',
         bank_account_number: '', basic_salary: '',
         transport_allowance: '0', housing_allowance: '0',
@@ -90,11 +91,14 @@ function HRDashboard() {
   }
 
   const handleSubmitPayroll = async () => {
-    const month = new Date().toLocaleString('default', { month: 'long', year: 'numeric' })
+    // Send month as YYYY-MM for reliable server-side deduplication (fix 3.2)
+    // e.g. "2026-05" instead of locale-dependent "May 2026"
+    const now = new Date()
+    const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
     setLoading(true)
     try {
       await api.post('/payroll/submit', { company_id: companyId, month })
-      setMessage('Payroll submitted to bank successfully!')
+      setMessage('✅ Payroll submitted to bank successfully!')
       setPreview(null)
       setActiveTab('payroll')
       fetchBatches()
@@ -105,9 +109,33 @@ function HRDashboard() {
     }
   }
 
+  const handleResubmitPayroll = async (batch) => {
+    if (!window.confirm(`Resubmit the ${formatMonth(batch.month)} payroll to the bank?`)) return
+    setLoading(true)
+    try {
+      await api.post(`/payroll/${batch.id}/resubmit`)
+      setMessage(`✅ ${formatMonth(batch.month)} payroll resubmitted successfully! The bank will review it again.`)
+      fetchBatches()
+    } catch (err) {
+      setMessage(err.response?.data?.message || 'Resubmission failed')
+    } finally {
+      setLoading(false)
+    }
+  }
+
   const handleLogout = () => {
     localStorage.clear()
     navigate('/login')
+  }
+
+  // Format stored "YYYY-MM" month to readable "May 2026" for display
+  const formatMonth = (month) => {
+    try {
+      const [year, m] = month.split('-')
+      return new Date(year, m - 1).toLocaleString('default', { month: 'long', year: 'numeric' })
+    } catch {
+      return month
+    }
   }
 
   return (
@@ -275,27 +303,51 @@ function HRDashboard() {
               <table style={s.table}>
                 <thead>
                   <tr>
-                    {['Month', 'Total Gross', 'Total Tax', 'Total Net', 'Status', 'Date'].map(h => (
+                    {['Month', 'Total Gross', 'Total Tax', 'Total Net', 'Status', 'Date', 'Action'].map(h => (
                       <th key={h} style={s.th}>{h}</th>
                     ))}
                   </tr>
                 </thead>
                 <tbody>
                   {batches.map(batch => (
-                    <tr key={batch.id} style={s.tr}>
-                      <td style={s.td}>{batch.month}</td>
-                      <td style={s.td}>ETB {Number(batch.total_gross).toLocaleString()}</td>
-                      <td style={s.td}>ETB {Number(batch.total_tax).toLocaleString()}</td>
-                      <td style={s.td}>ETB {Number(batch.total_net).toLocaleString()}</td>
-                      <td style={s.td}>
-                        <span style={{
-                          ...s.badge,
-                          background: batch.status === 'processed' ? '#e1f5ee' : '#faeeda',
-                          color: batch.status === 'processed' ? '#085041' : '#633806',
-                        }}>{batch.status}</span>
-                      </td>
-                      <td style={s.td}>{new Date(batch.created_at).toLocaleDateString()}</td>
-                    </tr>
+                    <>
+                      <tr key={batch.id} style={s.tr}>
+                        <td style={s.td}>{formatMonth(batch.month)}</td>
+                        <td style={s.td}>ETB {Number(batch.total_gross).toLocaleString()}</td>
+                        <td style={s.td}>ETB {Number(batch.total_tax).toLocaleString()}</td>
+                        <td style={s.td}>ETB {Number(batch.total_net).toLocaleString()}</td>
+                        <td style={s.td}>
+                          <span style={{
+                            ...s.badge,
+                            background: batch.status === 'processed' ? '#e1f5ee'
+                              : batch.status === 'bank_rejected' ? '#fcebeb' : '#faeeda',
+                            color: batch.status === 'processed' ? '#085041'
+                              : batch.status === 'bank_rejected' ? '#791f1f' : '#633806',
+                          }}>{batch.status}</span>
+                        </td>
+                        <td style={s.td}>{new Date(batch.created_at).toLocaleDateString()}</td>
+                        <td style={s.td}>
+                          {batch.status === 'bank_rejected' && (
+                            <button
+                              style={s.resubmitBtn}
+                              onClick={() => handleResubmitPayroll(batch)}
+                              disabled={loading}
+                            >
+                              🔄 Resubmit
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                      {/* Rejection reason banner — shown inline below the rejected row */}
+                      {batch.status === 'bank_rejected' && batch.rejection_reason && (
+                        <tr key={`reject-${batch.id}`}>
+                          <td colSpan={7} style={s.rejectionRow}>
+                            <span style={s.rejectionIcon}>❌</span>
+                            <strong>Rejection reason:</strong> {batch.rejection_reason}
+                          </td>
+                        </tr>
+                      )}
+                    </>
                   ))}
                 </tbody>
               </table>
@@ -445,6 +497,19 @@ const s = {
   statCard: { background: '#fff', borderRadius: '12px', padding: '20px', boxShadow: '0 1px 4px rgba(0,0,0,0.08)', textAlign: 'center' },
   statValue: { fontSize: '18px', fontWeight: '700', marginBottom: '4px' },
   statLabel: { fontSize: '12px', color: '#888' },
+  resubmitBtn: {
+    padding: '5px 12px', background: '#fff3cd', color: '#856404',
+    border: '1px solid #ffc107', borderRadius: '6px',
+    fontSize: '12px', fontWeight: '600', cursor: 'pointer',
+  },
+  rejectionRow: {
+    padding: '10px 16px',
+    background: '#fff5f5',
+    color: '#791f1f',
+    fontSize: '13px',
+    borderBottom: '1px solid #fcebeb',
+  },
+  rejectionIcon: { marginRight: '6px' },
 }
 
 export default HRDashboard

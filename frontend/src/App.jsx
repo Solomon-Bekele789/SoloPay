@@ -1,13 +1,19 @@
 import { Routes, Route, Navigate } from 'react-router-dom'
 import Login from './pages/Login'
 import Register from './pages/Register'
+import ForgotPassword from './pages/ForgotPassword'
+import ResetPassword from './pages/ResetPassword'
 import HRDashboard from './pages/HRDashboard'
 import BankDashboard from './pages/BankDashboard'
+import AdminDashboard from './pages/AdminDashboard'
 import EmployeePortal from './pages/EmployeePortal'
 
-const PrivateRoute = ({ children }) => {
+const PrivateRoute = ({ children, requiredRole }) => {
   const token = localStorage.getItem('token')
-  return token ? children : <Navigate to="/login" />
+  const user  = JSON.parse(localStorage.getItem('user') || '{}')
+  if (!token) return <Navigate to="/login" />
+  if (requiredRole && user.role !== requiredRole) return <Navigate to="/login" />
+  return children
 }
 
 function App() {
@@ -16,14 +22,19 @@ function App() {
       <Route path="/" element={<Navigate to="/login" />} />
       <Route path="/login" element={<Login />} />
       <Route path="/register" element={<Register />} />
+      <Route path="/forgot-password" element={<ForgotPassword />} />
+      <Route path="/reset-password" element={<ResetPassword />} />
       <Route path="/hr/dashboard" element={
-        <PrivateRoute><HRDashboard /></PrivateRoute>
+        <PrivateRoute requiredRole="hr"><HRDashboard /></PrivateRoute>
       } />
       <Route path="/bank/dashboard" element={
-        <PrivateRoute><BankDashboard /></PrivateRoute>
+        <PrivateRoute requiredRole="bank_officer"><BankDashboard /></PrivateRoute>
+      } />
+      <Route path="/admin/dashboard" element={
+        <PrivateRoute requiredRole="admin"><AdminDashboard /></PrivateRoute>
       } />
       <Route path="/employee/portal" element={
-        <PrivateRoute><EmployeePortal /></PrivateRoute>
+        <PrivateRoute requiredRole="employee"><EmployeePortal /></PrivateRoute>
       } />
     </Routes>
   )

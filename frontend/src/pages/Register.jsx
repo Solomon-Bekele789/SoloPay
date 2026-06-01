@@ -159,12 +159,14 @@ export default function Register() {
     try {
       const res = await api.post("/register", form);
 
-      const { token, user } = res.data;
-
-      localStorage.setItem("token", token);
-      localStorage.setItem("user", JSON.stringify(user));
-
-      navigate("/hr/dashboard");
+      const { token, user } = res.data
+      localStorage.setItem('token', token)
+      // Store company_name separately for consistency (fix 5.3)
+      localStorage.setItem('user', JSON.stringify({
+        ...user,
+        company_name: user.company,
+      }))
+      navigate('/hr/dashboard')
 
     } catch (err) {
 

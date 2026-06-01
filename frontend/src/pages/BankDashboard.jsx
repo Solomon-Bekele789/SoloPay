@@ -20,7 +20,7 @@ function BankDashboard() {
       const res = await api.get('/bank/pending')
       setBatches(res.data)
     } catch (err) {
-      setMessage('Failed to load payroll requests')
+      setMessage(err.userMessage || err.response?.data?.message || 'Failed to load payroll requests')
     } finally {
       setLoading(false)
     }
@@ -30,7 +30,7 @@ function BankDashboard() {
     setLoading(true)
     try {
       await api.post(`/bank/approve/${batch.id}`)
-      setMessage(`✅ Payroll for ${batch.month} approved! Salaries processed successfully.`)
+      setMessage(`✅ Payroll for ${formatMonth(batch.month)} approved! Salaries processed successfully.`)
       setSelected(null)
       fetchPending()
     } catch (err) {
@@ -50,7 +50,7 @@ function BankDashboard() {
       await api.post(`/bank/reject/${batch.id}`, {
         rejection_reason: rejectReason
       })
-      setMessage(`❌ Payroll for ${batch.month} rejected.`)
+      setMessage(`❌ Payroll for ${formatMonth(batch.month)} rejected.`)
       setSelected(null)
       setShowRejectForm(false)
       setRejectReason('')
@@ -65,6 +65,16 @@ function BankDashboard() {
   const handleLogout = () => {
     localStorage.clear()
     navigate('/login')
+  }
+
+  // Format stored "YYYY-MM" month to readable "May 2026" for display
+  const formatMonth = (month) => {
+    try {
+      const [year, m] = month.split('-')
+      return new Date(year, m - 1).toLocaleString('default', { month: 'long', year: 'numeric' })
+    } catch {
+      return month
+    }
   }
 
   const statusColor = (status) => {
@@ -109,7 +119,7 @@ function BankDashboard() {
             </h1>
             <p style={s.pageSub}>
               {selected
-                ? `Reviewing ${selected.company?.name} — ${selected.month}`
+                ? `Reviewing ${selected.company?.name} — ${formatMonth(selected.month)}`
                 : `${batches.length} payroll batch${batches.length !== 1 ? 'es' : ''} awaiting your approval`}
             </p>
           </div>
@@ -152,7 +162,7 @@ function BankDashboard() {
                   <div style={s.batchIcon}>🏢</div>
                   <div>
                     <div style={s.batchCompany}>{batch.company?.name}</div>
-                    <div style={s.batchMonth}>{batch.month}</div>
+                    <div style={s.batchMonth}>{formatMonth(batch.month)}</div>
                     <div style={s.batchMeta}>
                       {batch.salary_records?.length || 0} employees
                       · Submitted {new Date(batch.submitted_at).toLocaleDateString()}
