@@ -2,9 +2,13 @@
 
 namespace App\Http\Controllers;
 
+use App\Mail\BankOfficerWelcomeMail;
 use App\Models\User;
+use App\Services\AuditLogger;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 
 class AdminController extends Controller
@@ -34,25 +38,44 @@ class AdminController extends Controller
             'email' => 'required|email|unique:users,email|max:255',
         ]);
 
-        // Generate a secure random password — delivered out-of-band
-        // TODO: send via email once mail is configured (fix 3.6)
         $plainPassword = Str::password(14);
+        $loginUrl      = rtrim(env('FRONTEND_URL', 'http://localhost:5173'), '/') . '/login';
 
         $officer = User::create([
-            'name'       => $validated['name'],
-            'email'      => $validated['email'],
-            'password'   => Hash::make($plainPassword),
-            'role'       => 'bank_officer',
-            'company_id' => null,
+            'name'                 => $validated['name'],
+            'email'                => $validated['email'],
+            'password'             => Hash::make($plainPassword),
+            'role'                 => 'bank_officer',
+            'company_id'           => null,
+            'must_change_password' => true,
         ]);
 
-        // Log temp password until email delivery is wired up
-        \Illuminate\Support\Facades\Log::info('Bank officer account created', [
-            'officer_id'    => $officer->id,
-            'email'         => $officer->email,
-            // Remove this line once email notifications are wired up (fix 3.6)
-            'temp_password' => $plainPassword,
-        ]);
+        // Send welcome email with temp credentials
+        try {
+            Mail::to($validated['email'])->send(new BankOfficerWelcomeMail(
+                officerName:  $validated['name'],
+                email:        $validated['email'],
+                tempPassword: $plainPassword,
+                loginUrl:     $loginUrl,
+            ));
+            Log::info('Bank officer welcome email sent', ['email' => $validated['email']]);
+        } catch (\Exception $e) {
+            // Email failed — log as fallback
+            Log::error('Failed to send bank officer welcome email', [
+                'email'         => $validated['email'],
+                'error'         => $e->getMessage(),
+                'temp_password' => $plainPassword,
+            ]);
+        }
+
+        AuditLogger::log(
+            userId: $request->user()->id,
+            action: 'create_bank_officer',
+            model: User::class,
+            modelId: $officer->id,
+            old: null,
+            new: ['name' => $officer->name, 'email' => $officer->email, 'role' => 'bank_officer']
+        );
 
         return response()->json([
             'message' => 'Bank officer account created. Credentials logged — wire up email to deliver securely.',
@@ -92,7 +115,17 @@ class AdminController extends Controller
             ], 422);
         }
 
+        $officerInfo = ['name' => $user->name, 'email' => $user->email, 'role' => 'bank_officer'];
         $user->delete();
+
+        AuditLogger::log(
+            userId: $request->user()->id,
+            action: 'delete_bank_officer',
+            model: User::class,
+            modelId: $user->id,
+            old: $officerInfo,
+            new: null
+        );
 
         return response()->json([
             'message' => "Bank officer {$user->name} ({$user->email}) has been removed.",

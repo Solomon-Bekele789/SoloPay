@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Company;
+use App\Services\AuditLogger;
 use Illuminate\Http\Request;
 
 class CompanyController extends Controller
@@ -68,7 +69,17 @@ class CompanyController extends Controller
             // status and id are NOT accepted — HR cannot change their own company status
         ]);
 
+        $old = $company->only(['name', 'tin_number', 'industry', 'city', 'address', 'phone', 'email', 'bank_name', 'bank_account_number', 'logo_url']);
         $company->update($validated);
+
+        AuditLogger::log(
+            userId: $request->user()->id,
+            action: 'update_company',
+            model: Company::class,
+            modelId: $company->id,
+            old: $old,
+            new: $company->fresh()->only(['name', 'tin_number', 'industry', 'city', 'address', 'phone', 'email', 'bank_name', 'bank_account_number', 'logo_url'])
+        );
 
         return response()->json([
             'message' => 'Company updated successfully.',
@@ -86,6 +97,15 @@ class CompanyController extends Controller
         $this->authorizeCompany($request, $company);
 
         $company->update(['status' => 'suspended']);
+
+        AuditLogger::log(
+            userId: $request->user()->id,
+            action: 'suspend_company',
+            model: Company::class,
+            modelId: $company->id,
+            old: ['status' => 'active'],
+            new: ['status' => 'suspended']
+        );
 
         return response()->json([
             'message' => 'Company suspended. All records have been preserved.',

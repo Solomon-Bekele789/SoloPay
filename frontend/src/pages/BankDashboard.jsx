@@ -5,14 +5,20 @@ import api from '../api/axios'
 function BankDashboard() {
   const navigate = useNavigate()
   const user = JSON.parse(localStorage.getItem('user') || '{}')
+
+  const [activeTab, setActiveTab] = useState('pending')
   const [batches, setBatches] = useState([])
+  const [historyBatches, setHistoryBatches] = useState([])
   const [selected, setSelected] = useState(null)
   const [loading, setLoading] = useState(false)
   const [message, setMessage] = useState('')
   const [rejectReason, setRejectReason] = useState('')
   const [showRejectForm, setShowRejectForm] = useState(false)
 
-  useEffect(() => { fetchPending() }, [])
+  useEffect(() => {
+    fetchPending()
+    fetchHistory()
+  }, [])
 
   const fetchPending = async () => {
     setLoading(true)
@@ -20,10 +26,28 @@ function BankDashboard() {
       const res = await api.get('/bank/pending')
       setBatches(res.data)
     } catch (err) {
-      setMessage(err.userMessage || err.response?.data?.message || 'Failed to load payroll requests')
+      setMessage(err.userMessage || err.response?.data?.message || 'Failed to load pending payroll requests')
     } finally {
       setLoading(false)
     }
+  }
+
+  const fetchHistory = async () => {
+    try {
+      const res = await api.get('/bank/history')
+      setHistoryBatches(res.data)
+    } catch (err) {
+      console.error('Failed to load payroll history:', err)
+    }
+  }
+
+  const handleTabChange = (tab) => {
+    setActiveTab(tab)
+    setSelected(null)
+    setShowRejectForm(false)
+    setRejectReason('')
+    if (tab === 'pending') fetchPending()
+    if (tab === 'history') fetchHistory()
   }
 
   const handleApprove = async (batch) => {
@@ -33,6 +57,7 @@ function BankDashboard() {
       setMessage(`✅ Payroll for ${formatMonth(batch.month)} approved! Salaries processed successfully.`)
       setSelected(null)
       fetchPending()
+      fetchHistory()
     } catch (err) {
       setMessage(err.response?.data?.message || 'Approval failed')
     } finally {
@@ -55,10 +80,29 @@ function BankDashboard() {
       setShowRejectForm(false)
       setRejectReason('')
       fetchPending()
+      fetchHistory()
     } catch (err) {
       setMessage(err.response?.data?.message || 'Rejection failed')
     } finally {
       setLoading(false)
+    }
+  }
+
+  const handleDownloadReport = async (endpoint, filename) => {
+    try {
+      const res = await api.get(endpoint, { responseType: 'blob' })
+      const blob = new Blob([res.data], { type: 'text/csv;charset=utf-8;' })
+      const url = window.URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.setAttribute('download', filename)
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      window.URL.revokeObjectURL(url)
+      setMessage(`✅ Report "${filename}" downloaded successfully.`)
+    } catch (err) {
+      setMessage('Failed to download report. Please try again.')
     }
   }
 
@@ -67,7 +111,6 @@ function BankDashboard() {
     navigate('/login')
   }
 
-  // Format stored "YYYY-MM" month to readable "May 2026" for display
   const formatMonth = (month) => {
     try {
       const [year, m] = month.split('-')
@@ -99,28 +142,47 @@ function BankDashboard() {
             </div>
           </div>
         </div>
-        <div style={s.navInfo}>
-          <div style={s.navCard}>
-            <div style={s.navCardNum}>{batches.length}</div>
-            <div style={s.navCardLabel}>Pending Requests</div>
-          </div>
-        </div>
+
+        {/* Navigation tabs */}
+        <nav style={s.nav}>
+          <button
+            style={{ ...s.navBtn, ...(activeTab === 'pending' ? s.navBtnActive : {}) }}
+            onClick={() => handleTabChange('pending')}
+          >
+            <span>📥 Pending Requests</span>
+            <span style={s.badgeCount}>{batches.length}</span>
+          </button>
+          <button
+            style={{ ...s.navBtn, ...(activeTab === 'history' ? s.navBtnActive : {}) }}
+            onClick={() => handleTabChange('history')}
+          >
+            <span>📜 Disbursement History</span>
+            <span style={s.badgeCount}>{historyBatches.length}</span>
+          </button>
+        </nav>
+
         <button style={s.logoutBtn} onClick={handleLogout}>
           🚪 Logout
         </button>
       </div>
 
-      {/* Main */}
+      {/* Main Content */}
       <div style={s.main}>
         <div style={s.header}>
           <div>
             <h1 style={s.pageTitle}>
-              {selected ? 'Payroll Review' : 'Pending Payroll Requests'}
+              {selected
+                ? `Payroll Batch Details — ${selected.company?.name}`
+                : activeTab === 'pending'
+                  ? 'Pending Payroll Requests'
+                  : 'Processed & Historical Batches'}
             </h1>
             <p style={s.pageSub}>
               {selected
-                ? `Reviewing ${selected.company?.name} — ${formatMonth(selected.month)}`
-                : `${batches.length} payroll batch${batches.length !== 1 ? 'es' : ''} awaiting your approval`}
+                ? `Reviewing records for ${formatMonth(selected.month)} · Status: ${selected.status.toUpperCase()}`
+                : activeTab === 'pending'
+                  ? `${batches.length} payroll batch${batches.length !== 1 ? 'es' : ''} awaiting bank review`
+                  : `${historyBatches.length} past batch${historyBatches.length !== 1 ? 'es' : ''} on record`}
             </p>
           </div>
           {selected && (
@@ -134,25 +196,25 @@ function BankDashboard() {
           )}
         </div>
 
-        {/* Message */}
+        {/* Global Message */}
         {message && (
           <div style={s.messageBox}>
-            {message}
+            <span>{message}</span>
             <button style={s.closeMsg} onClick={() => setMessage('')}>✕</button>
           </div>
         )}
 
-        {/* Batch List */}
-        {!selected && (
+        {/* ── TAB 1: PENDING BATCHES ────────────────────────────────────── */}
+        {!selected && activeTab === 'pending' && (
           <div>
             {loading && (
-              <div style={s.empty}>Loading payroll requests...</div>
+              <div style={s.empty}>Loading pending payroll requests...</div>
             )}
             {!loading && batches.length === 0 && (
               <div style={s.card}>
                 <div style={s.empty}>
                   <div style={{ fontSize: '48px', marginBottom: '12px' }}>✅</div>
-                  <p>No pending payroll requests. All caught up!</p>
+                  <p>No pending payroll requests. All submitted batches have been processed!</p>
                 </div>
               </div>
             )}
@@ -165,7 +227,7 @@ function BankDashboard() {
                     <div style={s.batchMonth}>{formatMonth(batch.month)}</div>
                     <div style={s.batchMeta}>
                       {batch.salary_records?.length || 0} employees
-                      · Submitted {new Date(batch.submitted_at).toLocaleDateString()}
+                      · Submitted {new Date(batch.submitted_at || batch.created_at).toLocaleDateString()}
                     </div>
                   </div>
                 </div>
@@ -204,16 +266,88 @@ function BankDashboard() {
           </div>
         )}
 
-        {/* Batch Detail View */}
+        {/* ── TAB 2: PROCESSED & HISTORY BATCHES ───────────────────────── */}
+        {!selected && activeTab === 'history' && (
+          <div style={s.card}>
+            {historyBatches.length === 0 ? (
+              <div style={s.empty}>
+                <div style={{ fontSize: '48px', marginBottom: '12px' }}>📜</div>
+                <p>No processed or historical payroll batches yet.</p>
+              </div>
+            ) : (
+              <table style={s.table}>
+                <thead>
+                  <tr>
+                    {['Company', 'Month', 'Employees', 'Total Net Pay', 'Status', 'Reference / Notes', 'Updated At', 'Action'].map(h => (
+                      <th key={h} style={s.th}>{h}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {historyBatches.map(batch => (
+                    <tr key={batch.id} style={s.tr}>
+                      <td style={s.td}>
+                        <div style={s.empName}>{batch.company?.name || 'Company'}</div>
+                        <div style={s.empEmail}>{batch.company?.bank_name} · {batch.company?.bank_account_number}</div>
+                      </td>
+                      <td style={s.td}>
+                        <strong>{formatMonth(batch.month)}</strong>
+                      </td>
+                      <td style={s.td}>
+                        {batch.salary_records?.length || 0}
+                      </td>
+                      <td style={s.td}>
+                        <strong style={{ color: '#085041' }}>
+                          ETB {Number(batch.total_net).toLocaleString()}
+                        </strong>
+                      </td>
+                      <td style={s.td}>
+                        <span style={{
+                          ...s.badge,
+                          background: statusColor(batch.status).bg,
+                          color: statusColor(batch.status).color,
+                        }}>
+                          {batch.status}
+                        </span>
+                      </td>
+                      <td style={s.td}>
+                        {batch.status === 'processed' ? (
+                          <code>{batch.bank_reference || 'Disbursed'}</code>
+                        ) : (
+                          <span style={{ color: '#791f1f', fontSize: '12px' }}>
+                            {batch.rejection_reason || 'Rejected'}
+                          </span>
+                        )}
+                      </td>
+                      <td style={s.td}>
+                        {new Date(batch.processed_at || batch.updated_at).toLocaleDateString()}
+                      </td>
+                      <td style={s.td}>
+                        <button
+                          style={s.viewDetailsBtn}
+                          onClick={() => setSelected(batch)}
+                        >
+                          👁️ Records
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        )}
+
+        {/* ── BATCH DETAIL VIEW (For Pending or Historical) ────────────── */}
         {selected && (
           <div>
             {/* Summary cards */}
             <div style={s.statsRow}>
               {[
-                { label: 'Company', value: selected.company?.name, color: '#0f3460' },
-                { label: 'Total Gross', value: `ETB ${Number(selected.total_gross).toLocaleString()}`, color: '#0f3460' },
-                { label: 'Total Tax', value: `ETB ${Number(selected.total_tax).toLocaleString()}`, color: '#e53e3e' },
-                { label: 'Total Net Pay', value: `ETB ${Number(selected.total_net).toLocaleString()}`, color: '#085041' },
+                { label: 'Company Name', value: selected.company?.name, color: '#0f3460' },
+                { label: 'Total Gross Pay', value: `ETB ${Number(selected.total_gross).toLocaleString()}`, color: '#0f3460' },
+                { label: 'Total PAYE Tax', value: `ETB ${Number(selected.total_tax).toLocaleString()}`, color: '#e53e3e' },
+                { label: 'Total Net Payout', value: `ETB ${Number(selected.total_net).toLocaleString()}`, color: '#085041' },
               ].map(stat => (
                 <div key={stat.label} style={s.statCard}>
                   <div style={{ ...s.statValue, color: stat.color }}>{stat.value}</div>
@@ -222,13 +356,50 @@ function BankDashboard() {
               ))}
             </div>
 
+            {/* Compliance & Bank Bulk Export Bar (Phase 2) */}
+            <div style={s.exportsBar}>
+              <div style={{ fontSize: '13px', fontWeight: '600', color: '#1a1a2e' }}>
+                📥 Export Disbursement & Audit Files:
+              </div>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                <button
+                  style={s.exportBtn}
+                  onClick={() => handleDownloadReport(
+                    `/bank/${selected.id}/export/disbursement`,
+                    `SoloPay_Bank_Disbursement_${selected.month}.csv`
+                  )}
+                  title="Download bulk payment schedule for Core Banking (CBE/Awash format)"
+                >
+                  🏦 Bulk Disbursement Schedule (CBE/Awash format)
+                </button>
+                <button
+                  style={s.exportBtn}
+                  onClick={() => handleDownloadReport(
+                    `/bank/${selected.id}/export/register`,
+                    `SoloPay_Payroll_Register_${selected.month}.csv`
+                  )}
+                  title="Download master payroll calculation register"
+                >
+                  📊 Payroll Calculation Register (CSV)
+                </button>
+              </div>
+            </div>
+
             {/* Employee breakdown */}
             <div style={s.card}>
-              <div style={s.tableHeader}>Employee Salary Breakdown</div>
+              <div style={s.tableHeader}>
+                <span>Employee Salary Breakdown ({selected.salary_records?.length || 0} Line Items)</span>
+                {selected.bank_reference && (
+                  <span style={{ fontSize: '12px', fontWeight: 'normal', color: '#666' }}>
+                    Batch Ref: <code>{selected.bank_reference}</code>
+                  </span>
+                )}
+              </div>
+
               <table style={s.table}>
                 <thead>
                   <tr>
-                    {['Employee', 'Bank Account', 'Gross', 'Tax', 'Pension', 'Net Pay', 'Status'].map(h => (
+                    {['Employee', 'Bank Account', 'Gross', 'Tax', 'Pension', 'Net Pay', 'Payment Status', 'Txn Ref'].map(h => (
                       <th key={h} style={s.th}>{h}</th>
                     ))}
                   </tr>
@@ -238,17 +409,17 @@ function BankDashboard() {
                     <tr key={record.id} style={s.tr}>
                       <td style={s.td}>
                         <div style={s.empName}>{record.employee?.full_name}</div>
-                        <div style={s.empEmail}>{record.employee?.email}</div>
+                        <div style={s.empEmail}>{record.employee?.email} · {record.employee?.position}</div>
                       </td>
                       <td style={s.td}>
                         <div>{record.employee?.bank_name}</div>
                         <div style={s.empEmail}>{record.employee?.bank_account_number}</div>
                       </td>
                       <td style={s.td}>ETB {Number(record.gross_salary).toLocaleString()}</td>
-                      <td style={s.td}>ETB {Number(record.income_tax).toLocaleString()}</td>
-                      <td style={s.td}>ETB {Number(record.employee_pension).toLocaleString()}</td>
+                      <td style={{ ...s.td, color: '#e53e3e' }}>ETB {Number(record.income_tax).toLocaleString()}</td>
+                      <td style={{ ...s.td, color: '#BA7517' }}>ETB {Number(record.employee_pension).toLocaleString()}</td>
                       <td style={s.td}>
-                        <strong>ETB {Number(record.net_salary).toLocaleString()}</strong>
+                        <strong style={{ color: '#085041' }}>ETB {Number(record.net_salary).toLocaleString()}</strong>
                       </td>
                       <td style={s.td}>
                         <span style={{
@@ -259,12 +430,15 @@ function BankDashboard() {
                           {record.payment_status}
                         </span>
                       </td>
+                      <td style={s.td}>
+                        <code>{record.transaction_reference || '—'}</code>
+                      </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
 
-              {/* Action buttons */}
+              {/* Action buttons (Only for submitted batches) */}
               {selected.status === 'submitted' && (
                 <div style={s.actionBar}>
                   {!showRejectForm ? (
@@ -274,7 +448,7 @@ function BankDashboard() {
                         onClick={() => handleApprove(selected)}
                         disabled={loading}
                       >
-                        {loading ? 'Processing...' : '✅ Approve & Process Salaries'}
+                        {loading ? 'Processing...' : '✅ Approve & Disburse Salaries'}
                       </button>
                       <button
                         style={s.rejectBtn}
@@ -291,7 +465,7 @@ function BankDashboard() {
                         rows={3}
                         value={rejectReason}
                         onChange={(e) => setRejectReason(e.target.value)}
-                        placeholder="e.g. Insufficient account balance, incorrect employee accounts..."
+                        placeholder="e.g. Insufficient account balance, invalid employee bank details..."
                       />
                       <div style={{ display: 'flex', gap: '10px', marginTop: '10px' }}>
                         <button
@@ -322,6 +496,7 @@ function BankDashboard() {
                     fontSize: '13px', padding: '6px 16px'
                   }}>
                     This payroll has already been {selected.status}
+                    {selected.rejection_reason && ` — Reason: "${selected.rejection_reason}"`}
                   </span>
                 </div>
               )}
@@ -336,7 +511,7 @@ function BankDashboard() {
 const s = {
   wrap: { display: 'flex', minHeight: '100vh', background: '#f5f6fa' },
   sidebar: {
-    width: '240px',
+    width: '250px',
     background: 'linear-gradient(180deg, #0a2342 0%, #1a3a5c 100%)',
     display: 'flex', flexDirection: 'column',
     justifyContent: 'space-between',
@@ -348,10 +523,18 @@ const s = {
   userAvatar: { fontSize: '24px' },
   userName: { fontSize: '13px', fontWeight: '600', color: '#fff' },
   userRole: { fontSize: '11px', color: 'rgba(255,255,255,0.6)' },
-  navInfo: { flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' },
-  navCard: { background: 'rgba(255,255,255,0.1)', borderRadius: '12px', padding: '20px', textAlign: 'center', width: '100%' },
-  navCardNum: { fontSize: '36px', fontWeight: '700', color: '#fff' },
-  navCardLabel: { fontSize: '12px', color: 'rgba(255,255,255,0.6)', marginTop: '4px' },
+  nav: { display: 'flex', flexDirection: 'column', gap: '6px', marginTop: '24px', flex: 1 },
+  navBtn: {
+    display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+    padding: '11px 14px', borderRadius: '8px', border: 'none',
+    background: 'transparent', color: 'rgba(255,255,255,0.7)',
+    fontSize: '13px', cursor: 'pointer', textAlign: 'left', width: '100%',
+  },
+  navBtnActive: { background: 'rgba(255,255,255,0.18)', color: '#fff', fontWeight: '600' },
+  badgeCount: {
+    background: 'rgba(255,255,255,0.2)', padding: '2px 8px',
+    borderRadius: '12px', fontSize: '11px', fontWeight: '700', color: '#fff',
+  },
   logoutBtn: {
     display: 'flex', alignItems: 'center', gap: '8px',
     padding: '10px 14px', borderRadius: '8px', border: 'none',
@@ -391,12 +574,20 @@ const s = {
     color: '#fff', border: 'none', borderRadius: '8px',
     fontSize: '13px', fontWeight: '600', cursor: 'pointer',
   },
-  statsRow: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: '16px', marginBottom: '20px' },
+  viewDetailsBtn: {
+    padding: '5px 12px', background: '#f0fdf4', color: '#166534',
+    border: '1px solid #bbf7d0', borderRadius: '6px',
+    fontSize: '12px', fontWeight: '600', cursor: 'pointer',
+  },
+  statsRow: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: '16px', marginBottom: '20px' },
   statCard: { background: '#fff', borderRadius: '12px', padding: '20px', boxShadow: '0 1px 4px rgba(0,0,0,0.08)', textAlign: 'center' },
   statValue: { fontSize: '16px', fontWeight: '700', marginBottom: '4px' },
   statLabel: { fontSize: '12px', color: '#888' },
   card: { background: '#fff', borderRadius: '12px', boxShadow: '0 1px 4px rgba(0,0,0,0.08)', overflow: 'hidden' },
-  tableHeader: { padding: '16px 20px', fontWeight: '600', fontSize: '14px', color: '#1a1a2e', borderBottom: '1px solid #f0f0f0' },
+  tableHeader: {
+    padding: '16px 20px', fontWeight: '600', fontSize: '14px', color: '#1a1a2e',
+    borderBottom: '1px solid #f0f0f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+  },
   table: { width: '100%', borderCollapse: 'collapse' },
   th: { padding: '12px 16px', background: '#f8f9fa', fontSize: '12px', fontWeight: '600', color: '#555', textAlign: 'left', borderBottom: '1px solid #f0f0f0' },
   tr: { borderBottom: '1px solid #f8f9fa' },
@@ -422,6 +613,17 @@ const s = {
   rejectForm: { width: '100%' },
   label: { display: 'block', fontSize: '13px', fontWeight: '500', marginBottom: '6px', color: '#444' },
   textarea: { width: '100%', padding: '10px 14px', border: '1.5px solid #e2e8f0', borderRadius: '8px', fontSize: '13px', outline: 'none', resize: 'vertical' },
+  exportsBar: {
+    background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '10px',
+    padding: '14px 18px', marginBottom: '18px', display: 'flex',
+    flexDirection: 'column', gap: '10px',
+  },
+  exportBtn: {
+    padding: '7px 14px', background: '#fff', color: '#0a2342',
+    border: '1px solid #cbd5e1', borderRadius: '6px',
+    fontSize: '12px', fontWeight: '600', cursor: 'pointer',
+    transition: 'all 0.2s ease',
+  },
 }
 
 export default BankDashboard

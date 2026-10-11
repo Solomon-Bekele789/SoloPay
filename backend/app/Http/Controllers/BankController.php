@@ -2,10 +2,12 @@
 
 namespace App\Http\Controllers;
 
+use App\Jobs\SendSalaryDisbursementSms;
 use App\Models\PayrollBatch;
 use App\Models\SalaryRecord;
 use App\Models\TransactionLog;
 use App\Models\SmsLog;
+use App\Services\AuditLogger;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
 use Illuminate\Support\Facades\DB;
@@ -18,6 +20,17 @@ class BankController extends Controller
         $batches = PayrollBatch::where('status', 'submitted')
             ->with('company', 'salaryRecords.employee')
             ->orderBy('created_at', 'desc')
+            ->get();
+
+        return response()->json($batches);
+    }
+
+    // Bank officer views processed and rejected payroll batches
+    public function payrollHistory()
+    {
+        $batches = PayrollBatch::whereIn('status', ['processed', 'bank_rejected'])
+            ->with('company', 'salaryRecords.employee')
+            ->orderBy('updated_at', 'desc')
             ->get();
 
         return response()->json($batches);
@@ -58,7 +71,7 @@ class BankController extends Controller
                     'bank_response'    => [
                         'stub'      => true,
                         'message'   => 'Simulated transfer — real bank API plugged in later',
-                        'timestamp' => now(),
+                        'timestamp' => now()->toIso8601String(),
                     ],
                     'processed_at'     => now(),
                 ]);
@@ -68,17 +81,29 @@ class BankController extends Controller
                     'transaction_reference'   => $reference,
                 ]);
 
-                // STUB: SMS notification
-                // TODO: Replace with Africa's Talking API
-                SmsLog::create([
+                // Record SMS notification log and dispatch background delivery job
+                $sms = SmsLog::create([
                     'phone'    => $record->employee->phone,
                     'message'  => "Dear {$record->employee->full_name}, your salary of ETB " .
                                   number_format($record->net_salary, 2) .
                                   " has been deposited to your account. Ref: {$reference}. - SoloPay",
                     'status'   => 'pending',
-                    'provider' => 'stub',
+                    'provider' => config('sms.default', 'log'),
                 ]);
+
+                // Dispatch asynchronous delivery job (retries, logging, non-blocking)
+                SendSalaryDisbursementSms::dispatch($sms->id);
             }
+
+            // Record audit trail
+            AuditLogger::log(
+                userId: $request->user()->id,
+                action: 'approve_payroll_batch',
+                model: PayrollBatch::class,
+                modelId: $payrollBatch->id,
+                old: ['status' => 'submitted'],
+                new: ['status' => 'processed', 'bank_reference' => $payrollBatch->bank_reference]
+            );
 
             DB::commit();
 
@@ -89,9 +114,18 @@ class BankController extends Controller
 
         } catch (\Exception $e) {
             DB::rollBack();
+            \Illuminate\Support\Facades\Log::error('Payroll approval failed', [
+                'batch_id' => $payrollBatch->id,
+                'error'    => $e->getMessage(),
+                'file'     => $e->getFile(),
+                'line'     => $e->getLine(),
+                'trace'    => $e->getTraceAsString(),
+            ]);
             return response()->json([
                 'message' => 'Processing failed',
                 'error'   => $e->getMessage(),
+                'file'    => $e->getFile(),
+                'line'    => $e->getLine(),
             ], 500);
         }
     }
@@ -103,10 +137,21 @@ class BankController extends Controller
             'rejection_reason' => 'required|string',
         ]);
 
+        $oldStatus = $payrollBatch->status;
+
         $payrollBatch->update([
             'status'           => 'bank_rejected',
             'rejection_reason' => $request->rejection_reason,
         ]);
+
+        AuditLogger::log(
+            userId: $request->user()->id,
+            action: 'reject_payroll_batch',
+            model: PayrollBatch::class,
+            modelId: $payrollBatch->id,
+            old: ['status' => $oldStatus],
+            new: ['status' => 'bank_rejected', 'rejection_reason' => $request->rejection_reason]
+        );
 
         return response()->json([
             'message' => 'Payroll rejected',

@@ -171,13 +171,10 @@ export default function Register() {
     } catch (err) {
 
       if (err.response?.data?.errors) {
-
         const laravelErrors = {};
-
         Object.entries(err.response.data.errors).forEach(([key, msgs]) => {
           laravelErrors[key] = msgs[0];
         });
-
         setErrors(laravelErrors);
 
         const step1Fields = [
@@ -194,11 +191,14 @@ export default function Register() {
           setStep(1);
         }
 
+        const errorMsgList = Object.values(laravelErrors).join(" · ");
+        setServerError(errorMsgList || err.response.data.message || "Please correct the errors in the form.");
+      } else if (err.response?.data?.message) {
+        setServerError(err.response.data.message);
+      } else if (err.message === "Network Error" || !err.response) {
+        setServerError("Cannot connect to SoloPay backend server. Please verify that the API server is running on http://localhost:8000.");
       } else {
-        setServerError(
-          err.response?.data?.message ||
-          "Registration failed. Please try again."
-        );
+        setServerError("Registration failed. Please check your connection and try again.");
       }
 
     } finally {

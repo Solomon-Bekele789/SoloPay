@@ -98,13 +98,14 @@ class AuthController extends Controller
         return response()->json([
             'token' => $token,
             'user'  => [
-                'id'         => $user->id,
-                'name'       => $user->name,
-                'email'      => $user->email,
-                'role'       => $user->role,
-                'company_id' => $user->company_id,
-                'company'    => $company?->name,
-                'company_name'=> $company?->name,
+                'id'                   => $user->id,
+                'name'                 => $user->name,
+                'email'                => $user->email,
+                'role'                 => $user->role,
+                'company_id'           => $user->company_id,
+                'company'              => $company?->name,
+                'company_name'         => $company?->name,
+                'must_change_password' => $user->must_change_password,
             ],
         ]);
     }
@@ -203,5 +204,49 @@ class AuthController extends Controller
         return response()->json([
             'message' => 'Invalid or expired reset token. Please request a new password reset link.',
         ], 422);
+    }
+
+    /**
+     * Change password — for users who must change their temp password on first login.
+     * Also works as a general password change for any authenticated user.
+     */
+    public function changePassword(Request $request)
+    {
+        $request->validate([
+            'current_password'      => 'required|string',
+            'password'              => 'required|string|min:8|confirmed|different:current_password',
+            'password_confirmation' => 'required',
+        ]);
+
+        $user = $request->user();
+
+        // Verify current password is correct
+        if (!Hash::check($request->current_password, $user->password)) {
+            return response()->json([
+                'message' => 'Current password is incorrect.',
+            ], 422);
+        }
+
+        $user->forceFill([
+            'password'             => Hash::make($request->password),
+            'must_change_password' => false,
+        ])->save();
+
+        // Revoke all OTHER tokens (keep current session active)
+        $user->tokens()->where('id', '!=', $request->user()->currentAccessToken()->id)->delete();
+
+        return response()->json([
+            'message' => 'Password changed successfully.',
+            'user'    => [
+                'id'                   => $user->id,
+                'name'                 => $user->name,
+                'email'                => $user->email,
+                'role'                 => $user->role,
+                'company_id'           => $user->company_id,
+                'company'              => $user->company?->name,
+                'company_name'         => $user->company?->name,
+                'must_change_password' => false,
+            ],
+        ]);
     }
 }

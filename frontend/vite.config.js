@@ -26,9 +26,13 @@ export default defineConfig(({ mode }) => {
       rollupOptions: {
         output: {
           // Split vendor libraries into separate chunk for better caching
-          manualChunks: {
-            vendor: ['react', 'react-dom', 'react-router-dom'],
-            pdf: ['jspdf', 'html2canvas'],
+          manualChunks(id) {
+            if (id.includes('jspdf') || id.includes('html2canvas')) {
+              return 'pdf'
+            }
+            if (id.includes('node_modules')) {
+              return 'vendor'
+            }
           },
         },
       },

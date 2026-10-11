@@ -72,17 +72,46 @@ class PayrollCalculator
 
     private function calculateTax(float $taxableIncome): float
     {
-        $bracket = TaxBracket::where('min_income', '<=', $taxableIncome)
-            ->where(function ($query) use ($taxableIncome) {
-                $query->whereNull('max_income')
-                      ->orWhere('max_income', '>=', $taxableIncome);
-            })
-            ->first();
+        try {
+            $bracket = TaxBracket::where('min_income', '<=', $taxableIncome)
+                ->where(function ($query) use ($taxableIncome) {
+                    $query->whereNull('max_income')
+                          ->orWhere('max_income', '>=', $taxableIncome);
+                })
+                ->first();
 
-        if (!$bracket || $bracket->tax_rate == 0) {
-            return 0;
+            if ($bracket) {
+                if ($bracket->tax_rate == 0) {
+                    return 0;
+                }
+                return ($taxableIncome * ($bracket->tax_rate / 100)) - $bracket->deduction;
+            }
+        } catch (\Throwable $e) {
+            // If database is unreachable or table unseeded, fall back to statutory Ethiopian brackets
         }
 
-        return ($taxableIncome * ($bracket->tax_rate / 100)) - $bracket->deduction;
+        return $this->statutoryTaxCalculation($taxableIncome);
+    }
+
+    /**
+     * Statutory Ethiopian PAYE Progressive Tax Brackets (Proclamation 979/2016).
+     */
+    public function statutoryTaxCalculation(float $taxableIncome): float
+    {
+        if ($taxableIncome <= 600) {
+            return 0;
+        } elseif ($taxableIncome <= 1650) {
+            return ($taxableIncome * 0.10) - 60;
+        } elseif ($taxableIncome <= 3200) {
+            return ($taxableIncome * 0.15) - 142.50;
+        } elseif ($taxableIncome <= 5250) {
+            return ($taxableIncome * 0.20) - 302.50;
+        } elseif ($taxableIncome <= 7800) {
+            return ($taxableIncome * 0.25) - 565;
+        } elseif ($taxableIncome <= 10900) {
+            return ($taxableIncome * 0.30) - 955;
+        } else {
+            return ($taxableIncome * 0.35) - 1500;
+        }
     }
 }

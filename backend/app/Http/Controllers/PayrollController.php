@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Employee;
 use App\Models\PayrollBatch;
 use App\Models\SalaryRecord;
+use App\Services\AuditLogger;
 use App\Services\PayrollCalculator;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -177,6 +178,21 @@ class PayrollController extends Controller
                 $batch->salaryRecords()->create($record);
             }
 
+            AuditLogger::log(
+                userId: $request->user()->id,
+                action: 'submit_payroll_batch',
+                model: PayrollBatch::class,
+                modelId: $batch->id,
+                old: null,
+                new: [
+                    'company_id'   => $request->company_id,
+                    'month'        => $request->month,
+                    'total_gross'  => $totalGross,
+                    'total_net'    => $totalNet,
+                    'status'       => 'submitted',
+                ]
+            );
+
             DB::commit();
 
             return response()->json([
@@ -204,9 +220,13 @@ class PayrollController extends Controller
         return response()->json($batches);
     }
 
-    // Get single payroll batch with all records
-    public function show(PayrollBatch $payrollBatch)
+    // Get single payroll batch with all records — scoped to authenticated HR's company
+    public function show(Request $request, PayrollBatch $payrollBatch)
     {
+        if ($payrollBatch->company_id !== $request->user()->company_id) {
+            return response()->json(['message' => 'Forbidden.'], 403);
+        }
+
         return response()->json(
             $payrollBatch->load('salaryRecords.employee')
         );
@@ -300,6 +320,15 @@ class PayrollController extends Controller
             foreach ($records as $record) {
                 $payrollBatch->salaryRecords()->create($record);
             }
+
+            AuditLogger::log(
+                userId: $request->user()->id,
+                action: 'resubmit_payroll_batch',
+                model: PayrollBatch::class,
+                modelId: $payrollBatch->id,
+                old: ['status' => 'bank_rejected'],
+                new: ['status' => 'submitted', 'total_gross' => $totalGross, 'total_net' => $totalNet]
+            );
 
             DB::commit();
 

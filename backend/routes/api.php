@@ -6,6 +6,7 @@ use App\Http\Controllers\CompanyController;
 use App\Http\Controllers\EmployeeController;
 use App\Http\Controllers\PayrollController;
 use App\Http\Controllers\BankController;
+use App\Http\Controllers\ReportController;
 use Illuminate\Support\Facades\Route;
 
 // ─────────────────────────────────────────────────────────────
@@ -22,8 +23,9 @@ Route::middleware('throttle:login')->post('/reset-password',    [AuthController:
 // ─────────────────────────────────────────────────────────────
 Route::middleware('auth:sanctum')->group(function () {
 
-    Route::post('/logout', [AuthController::class, 'logout']);
-    Route::get('/me',      [AuthController::class, 'me']);
+    Route::post('/logout',          [AuthController::class, 'logout']);
+    Route::get('/me',               [AuthController::class, 'me']);
+    Route::post('/change-password', [AuthController::class, 'changePassword']);
 
     // ─────────────────────────────────────────────────────────
     // HR ONLY — company & employee management, payroll submission
@@ -37,8 +39,10 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::put('/companies/{company}', [CompanyController::class, 'update']);
         Route::patch('/companies/{company}', [CompanyController::class, 'update']);
 
-        // Employees — full CRUD for HR
+        // Employees — full CRUD for HR & bulk import
         Route::get('/employees',              [EmployeeController::class, 'index']);
+        Route::get('/employees/template',     [EmployeeController::class, 'exportTemplate']);
+        Route::post('/employees/import',      [EmployeeController::class, 'import']);
         Route::post('/employees',             [EmployeeController::class, 'store']);
         Route::get('/employees/{employee}',   [EmployeeController::class, 'show']);
         Route::put('/employees/{employee}',   [EmployeeController::class, 'update']);
@@ -51,6 +55,12 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/payroll/{payrollBatch}/resubmit',    [PayrollController::class, 'resubmit']);
         Route::get('/payroll',                             [PayrollController::class, 'index']);
         Route::get('/payroll/{payrollBatch}',              [PayrollController::class, 'show']);
+
+        // Reports & Compliance Exports (Phase 2)
+        Route::get('/payroll/{payrollBatch}/export/register',          [ReportController::class, 'exportPayrollRegister']);
+        Route::get('/payroll/{payrollBatch}/export/era-tax',           [ReportController::class, 'exportEraTaxDeclaration']);
+        Route::get('/payroll/{payrollBatch}/export/pension',           [ReportController::class, 'exportPensionSchedule']);
+        Route::get('/payroll/{payrollBatch}/export/bank-disbursement', [ReportController::class, 'exportBankDisbursement']);
     });
 
     // ─────────────────────────────────────────────────────────
@@ -59,8 +69,13 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::middleware('role:bank_officer')->group(function () {
 
         Route::get('/bank/pending',                 [BankController::class, 'pendingPayrolls']);
+        Route::get('/bank/history',                 [BankController::class, 'payrollHistory']);
         Route::post('/bank/approve/{payrollBatch}', [BankController::class, 'approvePayroll']);
         Route::post('/bank/reject/{payrollBatch}',  [BankController::class, 'rejectPayroll']);
+
+        // Bank Bulk Disbursement & Payroll Exports (Phase 2)
+        Route::get('/bank/{payrollBatch}/export/disbursement',         [ReportController::class, 'exportBankDisbursement']);
+        Route::get('/bank/{payrollBatch}/export/register',             [ReportController::class, 'exportPayrollRegister']);
     });
 
     // ─────────────────────────────────────────────────────────
