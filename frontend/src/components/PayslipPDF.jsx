@@ -1,37 +1,24 @@
-import { useRef } from 'react'
-import jsPDF from 'jspdf'
-import html2canvas from 'html2canvas'
-
-export function usePayslipPDF() {
-  const payslipRef = useRef(null)
-
-  const downloadPDF = async (employee, record, company) => {
-    const element = payslipRef.current
-    if (!element) return
-
-    const canvas = await html2canvas(element, {
-      scale: 2,
-      useCORS: true,
-      backgroundColor: '#ffffff',
-    })
-
-    const imgData = canvas.toDataURL('image/png')
-    const pdf = new jsPDF('p', 'mm', 'a4')
-    const pdfWidth = pdf.internal.pageSize.getWidth()
-    const pdfHeight = (canvas.height * pdfWidth) / canvas.width
-
-    pdf.addImage(imgData, 'PNG', 0, 0, pdfWidth, pdfHeight)
-    pdf.save(`Payslip-${employee}-${record}.pdf`)
+function formatMonthLabel(month) {
+  if (!month) return 'N/A'
+  try {
+    const [year, m] = month.split('-')
+    if (!year || !m) return month
+    return new Date(Number(year), Number(m) - 1).toLocaleString('en-US', { month: 'long', year: 'numeric' })
+  } catch {
+    return month
   }
-
-  return { payslipRef, downloadPDF }
 }
 
 export function PayslipTemplate({ record, user, company, innerRef }) {
   if (!record) return null
 
-  const month = record.payroll_batch?.month || 'N/A'
+  const month = formatMonthLabel(record.payroll_batch?.month)
   const ref = record.transaction_reference || 'Processing'
+  const totalDeductions =
+    Number(record.income_tax || 0) +
+    Number(record.employee_pension || 0) +
+    Number(record.advance_deduction || 0) +
+    Number(record.unpaid_leave_deduction || 0)
 
   return (
     <div ref={innerRef} style={t.wrap}>
@@ -104,6 +91,8 @@ export function PayslipTemplate({ record, user, company, innerRef }) {
             { label: 'Transport Allowance', value: record.transport_allowance },
             { label: 'Housing Allowance', value: record.housing_allowance },
             { label: 'Position Allowance', value: record.position_allowance },
+            { label: 'Overtime Pay', value: record.overtime_pay },
+            { label: 'Bonus', value: record.bonus },
           ].map(item => (
             Number(item.value) > 0 && (
               <div key={item.label} style={t.tableRow}>
@@ -138,16 +127,28 @@ export function PayslipTemplate({ record, user, company, innerRef }) {
           {[
             { label: 'Income Tax (PAYE)', value: record.income_tax },
             { label: 'Employee Pension (7%)', value: record.employee_pension },
+            { label: 'Advance Deduction', value: record.advance_deduction, conditional: true },
+            { label: 'Unpaid Leave Deduction', value: record.unpaid_leave_deduction, conditional: true },
           ].map(item => (
-            <div key={item.label} style={t.tableRow}>
-              <span style={t.tableKey}>{item.label}</span>
-              <span style={{ ...t.tableVal, color: '#e53e3e' }}>
-                ({Number(item.value).toLocaleString('en-ET', {
-                  minimumFractionDigits: 2
-                })})
-              </span>
-            </div>
+            (!item.conditional || Number(item.value) > 0) && (
+              <div key={item.label} style={t.tableRow}>
+                <span style={t.tableKey}>{item.label}</span>
+                <span style={{ ...t.tableVal, color: '#e53e3e' }}>
+                  ({Number(item.value).toLocaleString('en-ET', {
+                    minimumFractionDigits: 2
+                  })})
+                </span>
+              </div>
+            )
           ))}
+          <div style={{ ...t.tableTotalRow, background: '#fff5f5' }}>
+            <span style={{ ...t.tableTotalKey, color: '#991b1b' }}>Total Deductions</span>
+            <span style={{ ...t.tableTotalVal, color: '#991b1b' }}>
+              ({totalDeductions.toLocaleString('en-ET', {
+                minimumFractionDigits: 2
+              })})
+            </span>
+          </div>
         </div>
       </div>
 

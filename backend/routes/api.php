@@ -42,17 +42,26 @@ Route::middleware('auth:sanctum')->group(function () {
         // Employees — full CRUD for HR & bulk import
         Route::get('/employees',              [EmployeeController::class, 'index']);
         Route::get('/employees/template',     [EmployeeController::class, 'exportTemplate']);
-        Route::post('/employees/import',      [EmployeeController::class, 'import']);
-        Route::post('/employees',             [EmployeeController::class, 'store']);
-        Route::get('/employees/{employee}',   [EmployeeController::class, 'show']);
-        Route::put('/employees/{employee}',   [EmployeeController::class, 'update']);
-        Route::patch('/employees/{employee}', [EmployeeController::class, 'update']);
-        Route::delete('/employees/{employee}',[EmployeeController::class, 'destroy']);
+        Route::middleware('active_company')->group(function () {
+            Route::post('/employees/import',                  [EmployeeController::class, 'import']);
+            Route::post('/employees',                         [EmployeeController::class, 'store']);
+            Route::put('/employees/{employee}',               [EmployeeController::class, 'update']);
+            Route::patch('/employees/{employee}',             [EmployeeController::class, 'update']);
+            Route::delete('/employees/{employee}',            [EmployeeController::class, 'destroy']);
+            Route::post('/employees/{employee}/reactivate',   [EmployeeController::class, 'reactivate']);
+            Route::post('/employees/{employee}/toggle-login', [EmployeeController::class, 'toggleLogin']);
 
-        // Payroll — preview, submit, view history, and resubmit rejected batches
+            // Payroll writes — blocked when company is suspended
+            Route::post('/payroll/draft',                     [PayrollController::class, 'saveDraft']);
+            Route::put('/payroll/{payrollBatch}',             [PayrollController::class, 'updateDraft']);
+            Route::delete('/payroll/{payrollBatch}',          [PayrollController::class, 'deleteDraft']);
+            Route::post('/payroll/submit',                    [PayrollController::class, 'submit']);
+            Route::post('/payroll/{payrollBatch}/resubmit',   [PayrollController::class, 'resubmit']);
+        });
+        Route::get('/employees/{employee}',   [EmployeeController::class, 'show']);
+
+        // Payroll reads — remain accessible even if suspended
         Route::post('/payroll/preview',                    [PayrollController::class, 'preview']);
-        Route::post('/payroll/submit',                     [PayrollController::class, 'submit']);
-        Route::post('/payroll/{payrollBatch}/resubmit',    [PayrollController::class, 'resubmit']);
         Route::get('/payroll',                             [PayrollController::class, 'index']);
         Route::get('/payroll/{payrollBatch}',              [PayrollController::class, 'show']);
 
@@ -72,6 +81,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/bank/history',                 [BankController::class, 'payrollHistory']);
         Route::post('/bank/approve/{payrollBatch}', [BankController::class, 'approvePayroll']);
         Route::post('/bank/reject/{payrollBatch}',  [BankController::class, 'rejectPayroll']);
+        Route::post('/bank/retry/{payrollBatch}',   [BankController::class, 'retryFailedRecords']);
 
         // Bank Bulk Disbursement & Payroll Exports (Phase 2)
         Route::get('/bank/{payrollBatch}/export/disbursement',         [ReportController::class, 'exportBankDisbursement']);
@@ -79,15 +89,21 @@ Route::middleware('auth:sanctum')->group(function () {
     });
 
     // ─────────────────────────────────────────────────────────
-    // ADMIN ONLY — manage bank officer accounts (fix 3.1)
-    // Admin is a separate role from bank_officer — officers
-    // should never be able to create or delete each other.
+    // ADMIN ONLY — manage bank officers, companies & system logs
     // ─────────────────────────────────────────────────────────
     Route::middleware('role:admin')->group(function () {
 
         Route::get('/admin/bank-officers',           [AdminController::class, 'listBankOfficers']);
         Route::post('/admin/bank-officers',          [AdminController::class, 'createBankOfficer']);
         Route::delete('/admin/bank-officers/{user}', [AdminController::class, 'deleteBankOfficer']);
+
+        Route::get('/admin/companies',                        [AdminController::class, 'listCompanies']);
+        Route::post('/admin/companies/{company}/toggle-status', [AdminController::class, 'toggleCompanyStatus']);
+
+        Route::get('/admin/audit-logs',                  [AdminController::class, 'listAuditLogs']);
+        Route::get('/admin/sms-logs',                    [AdminController::class, 'listSmsLogs']);
+        Route::post('/admin/sms-logs/{smsLog}/retry',    [AdminController::class, 'retrySmsLog']);
+        Route::get('/admin/transaction-logs',            [AdminController::class, 'listTransactionLogs']);
     });
 
     // ─────────────────────────────────────────────────────────

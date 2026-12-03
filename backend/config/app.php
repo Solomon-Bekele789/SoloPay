@@ -13,8 +13,6 @@ return [
     |
     */
 
-    'admin_secret_key' => env('ADMIN_SECRET_KEY', null),
-
     'name' => env('APP_NAME', 'Laravel'),
 
     /*

@@ -7,24 +7,65 @@ use App\Models\Employee;
 use App\Models\User;
 use App\Services\AuditLogger;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 
 class EmployeeController extends Controller
 {
     /**
-     * List all active employees for the authenticated HR's company.
-     * Ignores any company_id query param — always uses the token owner's company (fix 3.4).
+     * List employees for the authenticated HR's company (paginated & searchable).
+     * Supports ?status=active|inactive|all, ?search=, ?department=, ?per_page=
      */
     public function index(Request $request)
     {
-        $employees = Employee::where('company_id', $request->user()->company_id)
-            ->where('status', 'active')
-            ->get();
+        $companyId = $request->user()->company_id;
+        $perPage   = min(max((int) $request->input('per_page', 25), 1), 500);
+        $status    = $request->input('status', 'active');
 
-        return response()->json($employees);
+        $query = Employee::where('company_id', $companyId)
+            ->orderBy('full_name');
+
+        if (in_array($status, ['active', 'inactive'], true)) {
+            $query->where('status', $status);
+        }
+
+        if ($department = trim((string) $request->input('department', ''))) {
+            $query->where('department', $department);
+        }
+
+        if ($search = trim((string) $request->input('search', ''))) {
+            $query->where(function ($q) use ($search) {
+                $q->where('full_name', 'like', "%{$search}%")
+                  ->orWhere('email', 'like', "%{$search}%")
+                  ->orWhere('position', 'like', "%{$search}%")
+                  ->orWhere('department', 'like', "%{$search}%");
+            });
+        }
+
+        $paginated = $query->paginate($perPage);
+
+        // Attach portal login status for each employee without N+1 queries
+        $emails = $paginated->getCollection()->pluck('email')->all();
+        $userStatusByEmail = User::where('company_id', $companyId)
+            ->where('role', 'employee')
+            ->whereIn('email', $emails)
+            ->pluck('is_active', 'email');
+
+        $paginated->getCollection()->transform(function ($employee) use ($userStatusByEmail) {
+            $employee->setAttribute(
+                'login_active',
+                $userStatusByEmail->has($employee->email)
+                    ? (bool) $userStatusByEmail->get($employee->email)
+                    : null
+            );
+            return $employee;
+        });
+
+        return response()->json($paginated);
     }
 
     /**
@@ -406,7 +447,7 @@ class EmployeeController extends Controller
     {
         $this->authorizeEmployee($request, $employee);
 
-        return response()->json($employee->load('salaryRecords'));
+        return response()->json($employee->load('salaryRecords.payrollBatch'));
     }
 
     /**
@@ -417,6 +458,11 @@ class EmployeeController extends Controller
     public function update(Request $request, Employee $employee)
     {
         $this->authorizeEmployee($request, $employee);
+
+        $linkedUser = User::where('email', $employee->email)
+            ->where('company_id', $employee->company_id)
+            ->where('role', 'employee')
+            ->first();
 
         $validated = $request->validate([
             'full_name'           => 'sometimes|required|string|max:255',
@@ -430,15 +476,38 @@ class EmployeeController extends Controller
             'housing_allowance'   => 'sometimes|numeric|min:0',
             'position_allowance'  => 'sometimes|numeric|min:0',
 
-            // Email changes must remain unique but exclude current record
-            'email' => 'sometimes|required|email|unique:employees,email,' . $employee->id,
+            // Email changes must remain unique across both employees and linked users
+            'email' => [
+                'sometimes',
+                'required',
+                'email',
+                'max:255',
+                Rule::unique('employees', 'email')->ignore($employee->id),
+                Rule::unique('users', 'email')->ignore($linkedUser?->id),
+            ],
 
             // company_id, status are NOT accepted here
             // status is only changed via destroy() (deactivate)
         ]);
 
         $old = $employee->only(['full_name', 'email', 'phone', 'position', 'department', 'basic_salary', 'bank_name', 'bank_account_number']);
-        $employee->update($validated);
+
+        DB::transaction(function () use ($employee, $linkedUser, $validated) {
+            $employee->update($validated);
+
+            if ($linkedUser && (isset($validated['email']) || isset($validated['full_name']))) {
+                $userUpdates = [];
+                if (isset($validated['email'])) {
+                    $userUpdates['email'] = $validated['email'];
+                }
+                if (isset($validated['full_name'])) {
+                    $userUpdates['name'] = $validated['full_name'];
+                }
+                if (!empty($userUpdates)) {
+                    $linkedUser->update($userUpdates);
+                }
+            }
+        });
 
         AuditLogger::log(
             userId: $request->user()->id,
@@ -457,13 +526,30 @@ class EmployeeController extends Controller
 
     /**
      * Soft-deactivate an employee — ownership verified (fix 3.4).
-     * Hard delete is intentionally prevented — payroll history must be preserved.
+     * Hard delete is intentionally prevented — payroll history and read-only
+     * payslip access are preserved by default. Pass revoke_login=true to disable login.
      */
     public function destroy(Request $request, Employee $employee)
     {
         $this->authorizeEmployee($request, $employee);
 
-        $employee->update(['status' => 'inactive']);
+        $revokeLogin = (bool) $request->boolean('revoke_login', false);
+
+        DB::transaction(function () use ($employee, $revokeLogin) {
+            $employee->update(['status' => 'inactive']);
+
+            if ($revokeLogin) {
+                $linkedUser = User::where('email', $employee->email)
+                    ->where('company_id', $employee->company_id)
+                    ->where('role', 'employee')
+                    ->first();
+
+                if ($linkedUser) {
+                    $linkedUser->update(['is_active' => false]);
+                    $linkedUser->tokens()->delete();
+                }
+            }
+        });
 
         AuditLogger::log(
             userId: $request->user()->id,
@@ -471,11 +557,92 @@ class EmployeeController extends Controller
             model: Employee::class,
             modelId: $employee->id,
             old: ['status' => 'active'],
-            new: ['status' => 'inactive']
+            new: ['status' => 'inactive', 'revoke_login' => $revokeLogin]
         );
 
         return response()->json([
             'message' => "Employee {$employee->full_name} has been deactivated. Their payroll history is preserved.",
+        ]);
+    }
+
+    /**
+     * Reactivate a previously deactivated employee and restore portal login access.
+     */
+    public function reactivate(Request $request, Employee $employee)
+    {
+        $this->authorizeEmployee($request, $employee);
+
+        if ($employee->status === 'active') {
+            return response()->json([
+                'message'  => "{$employee->full_name} is already active.",
+                'employee' => $employee,
+            ]);
+        }
+
+        DB::transaction(function () use ($employee) {
+            $employee->update(['status' => 'active']);
+
+            User::where('email', $employee->email)
+                ->where('company_id', $employee->company_id)
+                ->where('role', 'employee')
+                ->update(['is_active' => true]);
+        });
+
+        AuditLogger::log(
+            userId: $request->user()->id,
+            action: 'reactivate_employee',
+            model: Employee::class,
+            modelId: $employee->id,
+            old: ['status' => 'inactive'],
+            new: ['status' => 'active']
+        );
+
+        return response()->json([
+            'message'  => "Employee {$employee->full_name} has been reactivated.",
+            'employee' => $employee->fresh(),
+        ]);
+    }
+
+    /**
+     * Toggle portal login access (is_active) for an employee without deleting payslip records.
+     */
+    public function toggleLogin(Request $request, Employee $employee)
+    {
+        $this->authorizeEmployee($request, $employee);
+
+        $linkedUser = User::where('email', $employee->email)
+            ->where('company_id', $employee->company_id)
+            ->where('role', 'employee')
+            ->first();
+
+        if (!$linkedUser) {
+            return response()->json([
+                'message' => 'No portal login account is linked to this employee.',
+            ], 404);
+        }
+
+        $oldActive = (bool) $linkedUser->is_active;
+        $newActive = !$oldActive;
+
+        $linkedUser->update(['is_active' => $newActive]);
+        if (!$newActive) {
+            $linkedUser->tokens()->delete();
+        }
+
+        AuditLogger::log(
+            userId: $request->user()->id,
+            action: $newActive ? 'enable_employee_login' : 'disable_employee_login',
+            model: Employee::class,
+            modelId: $employee->id,
+            old: ['is_active' => $oldActive],
+            new: ['is_active' => $newActive]
+        );
+
+        return response()->json([
+            'message'      => $newActive
+                ? "Portal login enabled for {$employee->full_name}."
+                : "Portal login revoked for {$employee->full_name}.",
+            'login_active' => $newActive,
         ]);
     }
 
@@ -487,7 +654,7 @@ class EmployeeController extends Controller
     {
         $employee = Employee::where('email', $request->user()->email)
             ->where('company_id', $request->user()->company_id)
-            ->with('salaryRecords')
+            ->with(['salaryRecords' => fn ($q) => $q->latest()->with('payrollBatch')])
             ->first();
 
         if (!$employee) {

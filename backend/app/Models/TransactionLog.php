@@ -18,6 +18,8 @@ class TransactionLog extends Model
     ];
 
     protected $casts = [
+        'from_account'  => 'encrypted',
+        'to_account'    => 'encrypted',
         'bank_response' => 'array',
         'processed_at'  => 'datetime',
     ];

@@ -2,7 +2,12 @@
 
 namespace App\Http\Controllers;
 
+use App\Jobs\SendSalaryDisbursementSms;
 use App\Mail\BankOfficerWelcomeMail;
+use App\Models\AuditLog;
+use App\Models\Company;
+use App\Models\SmsLog;
+use App\Models\TransactionLog;
 use App\Models\User;
 use App\Services\AuditLogger;
 use Illuminate\Http\Request;
@@ -130,5 +135,184 @@ class AdminController extends Controller
         return response()->json([
             'message' => "Bank officer {$user->name} ({$user->email}) has been removed.",
         ]);
+    }
+
+    /**
+     * List all registered companies with employee and payroll batch counts.
+     */
+    public function listCompanies(Request $request)
+    {
+        $perPage = min(max((int) $request->input('per_page', 15), 1), 100);
+
+        $query = Company::withCount(['employees', 'payrollBatches'])
+            ->orderBy('created_at', 'desc');
+
+        if (in_array($request->input('status'), ['active', 'suspended'], true)) {
+            $query->where('status', $request->input('status'));
+        }
+
+        if ($search = trim((string) $request->input('search', ''))) {
+            $query->where(function ($q) use ($search) {
+                $q->where('name', 'like', "%{$search}%")
+                  ->orWhere('tin_number', 'like', "%{$search}%")
+                  ->orWhere('email', 'like', "%{$search}%");
+            });
+        }
+
+        return response()->json($query->paginate($perPage));
+    }
+
+    /**
+     * Toggle a company's status between active and suspended.
+     */
+    public function toggleCompanyStatus(Request $request, Company $company)
+    {
+        $oldStatus = $company->status ?: 'active';
+        $newStatus = $oldStatus === 'active' ? 'suspended' : 'active';
+
+        $company->update(['status' => $newStatus]);
+
+        AuditLogger::log(
+            userId: $request->user()->id,
+            action: $newStatus === 'suspended' ? 'admin_suspend_company' : 'admin_activate_company',
+            model: Company::class,
+            modelId: $company->id,
+            old: ['status' => $oldStatus],
+            new: ['status' => $newStatus]
+        );
+
+        return response()->json([
+            'message' => "Company {$company->name} is now {$newStatus}.",
+            'company' => $company->fresh(),
+        ]);
+    }
+
+    /**
+     * List audit trail entries (paginated & filterable).
+     */
+    public function listAuditLogs(Request $request)
+    {
+        $perPage = min(max((int) $request->input('per_page', 20), 1), 100);
+
+        $query = AuditLog::with('user:id,name,email,role')
+            ->orderBy('created_at', 'desc');
+
+        if ($action = trim((string) $request->input('action', ''))) {
+            $query->where('action', 'like', "%{$action}%");
+        }
+
+        if ($search = trim((string) $request->input('search', ''))) {
+            $query->where(function ($q) use ($search) {
+                $q->where('action', 'like', "%{$search}%")
+                  ->orWhere('model', 'like', "%{$search}%")
+                  ->orWhere('ip_address', 'like', "%{$search}%")
+                  ->orWhereHas('user', fn ($uq) => $uq->where('name', 'like', "%{$search}%")->orWhere('email', 'like', "%{$search}%"));
+            });
+        }
+
+        return response()->json($query->paginate($perPage));
+    }
+
+    /**
+     * List SMS notification logs (paginated & filterable).
+     */
+    public function listSmsLogs(Request $request)
+    {
+        $perPage = min(max((int) $request->input('per_page', 20), 1), 100);
+
+        $query = SmsLog::orderBy('created_at', 'desc');
+
+        if (in_array($request->input('status'), ['pending', 'sent', 'failed'], true)) {
+            $query->where('status', $request->input('status'));
+        }
+
+        if ($search = trim((string) $request->input('search', ''))) {
+            $query->where(function ($q) use ($search) {
+                $q->where('phone', 'like', "%{$search}%")
+                  ->orWhere('message', 'like', "%{$search}%")
+                  ->orWhere('provider', 'like', "%{$search}%");
+            });
+        }
+
+        return response()->json($query->paginate($perPage));
+    }
+
+    /**
+     * Re-queue a failed or pending SMS notification.
+     */
+    public function retrySmsLog(Request $request, SmsLog $smsLog)
+    {
+        if ($smsLog->status === 'sent') {
+            return response()->json([
+                'message' => 'This SMS has already been sent.',
+            ], 422);
+        }
+
+        $oldStatus = $smsLog->status;
+        $smsLog->update([
+            'status'  => 'pending',
+            'sent_at' => null,
+        ]);
+
+        SendSalaryDisbursementSms::dispatch($smsLog->id);
+
+        AuditLogger::log(
+            userId: $request->user()->id,
+            action: 'retry_sms_log',
+            model: SmsLog::class,
+            modelId: $smsLog->id,
+            old: ['status' => $oldStatus],
+            new: ['status' => 'pending']
+        );
+
+        return response()->json([
+            'message' => 'SMS notification has been queued for retry.',
+            'sms_log' => $smsLog->fresh(),
+        ]);
+    }
+
+    /**
+     * List bank transaction logs with masked account numbers.
+     */
+    public function listTransactionLogs(Request $request)
+    {
+        $perPage = min(max((int) $request->input('per_page', 20), 1), 100);
+
+        $query = TransactionLog::with([
+            'salaryRecord.employee:id,full_name',
+            'salaryRecord.payrollBatch:id,month,company_id',
+            'salaryRecord.payrollBatch.company:id,name',
+        ])->orderBy('created_at', 'desc');
+
+        if (in_array($request->input('status'), ['simulated', 'pending', 'success', 'failed'], true)) {
+            $query->where('status', $request->input('status'));
+        }
+
+        if ($search = trim((string) $request->input('search', ''))) {
+            $query->where('reference', 'like', "%{$search}%");
+        }
+
+        $paginated = $query->paginate($perPage);
+
+        $paginated->getCollection()->transform(function ($log) {
+            $log->from_account_masked = $this->maskAccount($log->from_account);
+            $log->to_account_masked   = $this->maskAccount($log->to_account);
+            $log->makeHidden(['from_account', 'to_account']);
+            return $log;
+        });
+
+        return response()->json($paginated);
+    }
+
+    private function maskAccount(?string $account): string
+    {
+        if (empty($account)) {
+            return 'N/A';
+        }
+        $len = strlen($account);
+        if ($len <= 4) {
+            return str_repeat('*', $len);
+        }
+        return str_repeat('*', $len - 4) . substr($account, -4);
     }
 }

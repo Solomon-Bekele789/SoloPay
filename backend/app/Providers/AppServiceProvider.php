@@ -2,6 +2,7 @@
 
 namespace App\Providers;
 
+use Illuminate\Auth\Notifications\ResetPassword;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\RateLimiter;
@@ -20,6 +21,14 @@ class AppServiceProvider extends ServiceProvider
         if ($this->app->environment('production')) {
             config(['app.debug' => false]);
         }
+
+        // Point password reset links to the React frontend rather than Laravel's API URL
+        ResetPassword::createUrlUsing(function (object $notifiable, string $token): string {
+            $frontendUrl = rtrim((string) env('FRONTEND_URL', 'http://localhost:5173'), '/');
+            $email       = urlencode($notifiable->getEmailForPasswordReset());
+
+            return "{$frontendUrl}/reset-password?token={$token}&email={$email}";
+        });
 
         // 5 login attempts per minute per email+IP
         RateLimiter::for('login', function (Request $request) {

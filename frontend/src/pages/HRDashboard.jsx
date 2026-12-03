@@ -1,6 +1,7 @@
-import { useState, useEffect } from 'react'
+import { Fragment, useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import api from '../api/axios'
+import { PaginationBar } from '../components/PaginationBar'
 
 function HRDashboard() {
   const navigate = useNavigate()
@@ -9,7 +10,20 @@ function HRDashboard() {
 
   const [activeTab, setActiveTab] = useState('employees')
   const [employees, setEmployees] = useState([])
+  const [empMeta, setEmpMeta] = useState({ current_page: 1, last_page: 1, total: 0 })
+  const [empPage, setEmpPage] = useState(1)
+  const [empSearch, setEmpSearch] = useState('')
+  const [empStatusFilter, setEmpStatusFilter] = useState('active')
+
+  const [payrollEmployees, setPayrollEmployees] = useState([])
   const [batches, setBatches] = useState([])
+  const [batchMeta, setBatchMeta] = useState({ current_page: 1, last_page: 1, total: 0 })
+  const [batchPage, setBatchPage] = useState(1)
+  const [batchSearch, setBatchSearch] = useState('')
+  const [batchStatusFilter, setBatchStatusFilter] = useState('')
+  const [resubmittingBatch, setResubmittingBatch] = useState(null)
+  const [draftBatch, setDraftBatch] = useState(null)
+
   const [preview, setPreview] = useState(null)
   const [loading, setLoading] = useState(false)
   const [message, setMessage] = useState('')
@@ -64,23 +78,72 @@ function HRDashboard() {
     logo_url: '',
   })
 
-  useEffect(() => {
-    fetchEmployees()
-  }, [])
-
-  const fetchEmployees = async () => {
+  const fetchEmployees = async (page = empPage, search = empSearch, status = empStatusFilter) => {
     try {
-      const res = await api.get('/employees')
-      setEmployees(res.data)
+      const res = await api.get('/employees', {
+        params: {
+          page,
+          per_page: 15,
+          status,
+          search: search || undefined,
+        },
+      })
+      setEmployees(res.data.data || [])
+      setEmpMeta({
+        current_page: res.data.current_page || 1,
+        last_page: res.data.last_page || 1,
+        total: res.data.total ?? 0,
+      })
     } catch (err) {
       console.error(err)
     }
   }
 
-  const fetchBatches = async () => {
+  const fetchPayrollEmployees = async () => {
     try {
-      const res = await api.get('/payroll')
-      setBatches(res.data)
+      const res = await api.get('/employees', {
+        params: { status: 'active', per_page: 500 },
+      })
+      setPayrollEmployees(res.data.data || [])
+    } catch (err) {
+      console.error(err)
+    }
+  }
+
+  useEffect(() => {
+    let active = true
+    api.get('/employees', { params: { page: 1, per_page: 15, status: 'active' } })
+      .then((res) => {
+        if (!active) return
+        setEmployees(res.data.data || [])
+        setEmpMeta({
+          current_page: res.data.current_page || 1,
+          last_page: res.data.last_page || 1,
+          total: res.data.total ?? 0,
+        })
+      })
+      .catch((err) => {
+        console.error(err)
+      })
+    return () => { active = false }
+  }, [])
+
+  const fetchBatches = async (page = batchPage, search = batchSearch, status = batchStatusFilter) => {
+    try {
+      const res = await api.get('/payroll', {
+        params: {
+          page,
+          per_page: 15,
+          search: search || undefined,
+          status: status || undefined,
+        },
+      })
+      setBatches(res.data.data || [])
+      setBatchMeta({
+        current_page: res.data.current_page || 1,
+        last_page: res.data.last_page || 1,
+        total: res.data.total ?? 0,
+      })
     } catch (err) {
       console.error(err)
     }
@@ -113,10 +176,11 @@ function HRDashboard() {
 
   const handleTabChange = (tab) => {
     setActiveTab(tab)
+    if (tab === 'employees') fetchEmployees()
     if (tab === 'payroll') fetchBatches()
     if (tab === 'settings') fetchCompany()
-    if (tab === 'preview' && !preview) {
-      fetchEmployees()
+    if (tab === 'preview') {
+      fetchPayrollEmployees()
     }
   }
 
@@ -163,7 +227,7 @@ function HRDashboard() {
       link.remove()
       window.URL.revokeObjectURL(url)
       setMessage('✅ Downloaded employee import CSV template.')
-    } catch (err) {
+    } catch {
       setMessage('Failed to download CSV template.')
     }
   }
@@ -265,7 +329,7 @@ function HRDashboard() {
   }
 
   const handleDeactivateEmployee = async (emp) => {
-    const confirmed = window.confirm(`Deactivate ${emp.full_name}? Their payroll history will be safely preserved.`)
+    const confirmed = window.confirm(`Deactivate ${emp.full_name}? Their payroll history and read-only payslips will be preserved.`)
     if (!confirmed) return
 
     setLoading(true)
@@ -275,6 +339,35 @@ function HRDashboard() {
       fetchEmployees()
     } catch (err) {
       setMessage(err.response?.data?.message || 'Failed to deactivate employee')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const handleReactivateEmployee = async (emp) => {
+    setLoading(true)
+    try {
+      const res = await api.post(`/employees/${emp.id}/reactivate`)
+      setMessage(`✅ ${res.data.message || `${emp.full_name} reactivated.`}`)
+      fetchEmployees()
+    } catch (err) {
+      setMessage(err.response?.data?.message || 'Failed to reactivate employee')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const handleToggleEmployeeLogin = async (emp) => {
+    const actionLabel = emp.login_active ? 'revoke portal login for' : 'restore portal login for'
+    if (!window.confirm(`Are you sure you want to ${actionLabel} ${emp.full_name}?`)) return
+
+    setLoading(true)
+    try {
+      const res = await api.post(`/employees/${emp.id}/toggle-login`)
+      setMessage(`✅ ${res.data.message}`)
+      fetchEmployees()
+    } catch (err) {
+      setMessage(err.response?.data?.message || 'Failed to update login access')
     } finally {
       setLoading(false)
     }
@@ -292,7 +385,7 @@ function HRDashboard() {
 
   const buildAdjustmentsPayload = () => {
     return Object.entries(adjustments)
-      .filter(([_, a]) => (
+      .filter(([, a]) => (
         Number(a?.overtime_pay) > 0 ||
         Number(a?.bonus) > 0 ||
         Number(a?.advance_deduction) > 0 ||
@@ -324,7 +417,7 @@ function HRDashboard() {
     }
   }
 
-  const handleSubmitPayroll = async () => {
+  const handleSaveDraft = async () => {
     if (!targetMonth) {
       setMessage('Please choose a valid month.')
       return
@@ -333,14 +426,107 @@ function HRDashboard() {
     setLoading(true)
     try {
       const adjustmentsPayload = buildAdjustmentsPayload()
-      await api.post('/payroll/submit', {
-        company_id: companyId,
-        month: targetMonth,
-        adjustments: adjustmentsPayload,
+      const res = draftBatch
+        ? await api.put(`/payroll/${draftBatch.id}`, {
+            month: targetMonth,
+            adjustments: adjustmentsPayload,
+          })
+        : await api.post('/payroll/draft', {
+            month: targetMonth,
+            adjustments: adjustmentsPayload,
+          })
+
+      setMessage(`💾 ${res.data.message || `Draft saved for ${formatMonth(targetMonth)}.`}`)
+      setDraftBatch(res.data.batch)
+      fetchBatches()
+    } catch (err) {
+      setMessage(err.response?.data?.message || 'Failed to save draft')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const handleResumeDraft = async (batch) => {
+    setLoading(true)
+    try {
+      const [batchRes] = await Promise.all([
+        api.get(`/payroll/${batch.id}`),
+        fetchPayrollEmployees(),
+      ])
+      const loadedBatch = batchRes.data
+      const loadedAdjustments = {}
+      ;(loadedBatch.salary_records || []).forEach((rec) => {
+        if (
+          Number(rec.overtime_pay) > 0 ||
+          Number(rec.bonus) > 0 ||
+          Number(rec.advance_deduction) > 0 ||
+          Number(rec.unpaid_leave_deduction) > 0
+        ) {
+          loadedAdjustments[rec.employee_id] = {
+            overtime_pay: Number(rec.overtime_pay) || '',
+            bonus: Number(rec.bonus) || '',
+            advance_deduction: Number(rec.advance_deduction) || '',
+            unpaid_leave_deduction: Number(rec.unpaid_leave_deduction) || '',
+          }
+        }
       })
-      setMessage(`✅ Payroll for ${formatMonth(targetMonth)} submitted to bank successfully!`)
+      setResubmittingBatch(null)
+      setDraftBatch(loadedBatch)
+      setTargetMonth(loadedBatch.month)
+      setAdjustments(loadedAdjustments)
+      setPreview(null)
+      setActiveTab('preview')
+    } catch (err) {
+      setMessage(err.response?.data?.message || 'Failed to load draft batch')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const handleDeleteDraft = async (batch) => {
+    if (!window.confirm(`Delete the ${formatMonth(batch.month)} payroll draft?`)) return
+    setLoading(true)
+    try {
+      const res = await api.delete(`/payroll/${batch.id}`)
+      setMessage(`🗑️ ${res.data.message}`)
+      if (draftBatch?.id === batch.id) {
+        setDraftBatch(null)
+        setAdjustments({})
+      }
+      fetchBatches()
+    } catch (err) {
+      setMessage(err.response?.data?.message || 'Failed to delete draft')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const handleSubmitPayroll = async () => {
+    if (!targetMonth && !resubmittingBatch) {
+      setMessage('Please choose a valid month.')
+      return
+    }
+
+    setLoading(true)
+    try {
+      const adjustmentsPayload = buildAdjustmentsPayload()
+      if (resubmittingBatch) {
+        await api.post(`/payroll/${resubmittingBatch.id}/resubmit`, {
+          adjustments: adjustmentsPayload,
+        })
+        setMessage(`✅ ${formatMonth(resubmittingBatch.month)} payroll updated and resubmitted to bank!`)
+      } else {
+        await api.post('/payroll/submit', {
+          company_id: companyId,
+          month: targetMonth,
+          adjustments: adjustmentsPayload,
+        })
+        setMessage(`✅ Payroll for ${formatMonth(targetMonth)} submitted to bank successfully!`)
+      }
       setPreview(null)
       setAdjustments({})
+      setResubmittingBatch(null)
+      setDraftBatch(null)
       setActiveTab('payroll')
       fetchBatches()
     } catch (err) {
@@ -350,8 +536,44 @@ function HRDashboard() {
     }
   }
 
+  const handleStartEditResubmit = async (batch) => {
+    setLoading(true)
+    try {
+      const [batchRes] = await Promise.all([
+        api.get(`/payroll/${batch.id}`),
+        fetchPayrollEmployees(),
+      ])
+      const loadedBatch = batchRes.data
+      const loadedAdjustments = {}
+      ;(loadedBatch.salary_records || []).forEach((rec) => {
+        if (
+          Number(rec.overtime_pay) > 0 ||
+          Number(rec.bonus) > 0 ||
+          Number(rec.advance_deduction) > 0 ||
+          Number(rec.unpaid_leave_deduction) > 0
+        ) {
+          loadedAdjustments[rec.employee_id] = {
+            overtime_pay: Number(rec.overtime_pay) || '',
+            bonus: Number(rec.bonus) || '',
+            advance_deduction: Number(rec.advance_deduction) || '',
+            unpaid_leave_deduction: Number(rec.unpaid_leave_deduction) || '',
+          }
+        }
+      })
+      setResubmittingBatch(loadedBatch)
+      setTargetMonth(loadedBatch.month)
+      setAdjustments(loadedAdjustments)
+      setPreview(null)
+      setActiveTab('preview')
+    } catch (err) {
+      setMessage(err.response?.data?.message || 'Failed to load rejected batch for editing')
+    } finally {
+      setLoading(false)
+    }
+  }
+
   const handleResubmitPayroll = async (batch) => {
-    if (!window.confirm(`Resubmit the ${formatMonth(batch.month)} payroll to the bank?`)) return
+    if (!window.confirm(`Resubmit the ${formatMonth(batch.month)} payroll to the bank (preserving existing adjustments)?`)) return
     setLoading(true)
     try {
       await api.post(`/payroll/${batch.id}/resubmit`)
@@ -389,14 +611,20 @@ function HRDashboard() {
       link.remove()
       window.URL.revokeObjectURL(url)
       setMessage(`✅ Report "${filename}" downloaded successfully.`)
-    } catch (err) {
+    } catch {
       setMessage('Failed to download report. Please try again.')
     }
   }
 
-  const handleLogout = () => {
-    localStorage.clear()
-    navigate('/login')
+  const handleLogout = async () => {
+    try {
+      await api.post('/logout')
+    } catch {
+      // Ignore network/token errors on logout
+    } finally {
+      localStorage.clear()
+      navigate('/login')
+    }
   }
 
   const formatMonth = (month) => {
@@ -440,7 +668,10 @@ function HRDashboard() {
             </button>
           ))}
         </nav>
-        <button style={s.logoutBtn} onClick={handleLogout}>🚪 Logout</button>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+          <button style={s.logoutBtn} onClick={() => navigate('/change-password')}>🔐 Change Password</button>
+          <button style={s.logoutBtn} onClick={handleLogout}>🚪 Logout</button>
+        </div>
       </div>
 
       {/* Main content */}
@@ -455,9 +686,11 @@ function HRDashboard() {
               {activeTab === 'settings' && 'Company Profile & Banking Settings'}
             </h1>
             <p style={s.pageSub}>
-              {activeTab === 'employees' && `${employees.length} active employees`}
-              {activeTab === 'payroll' && `${batches.length} submitted batches`}
-              {activeTab === 'preview' && 'Enter monthly adjustments, preview net earnings and submit to bank'}
+              {activeTab === 'employees' && `${empMeta.total} ${empStatusFilter === 'all' ? '' : `${empStatusFilter} `}employee${empMeta.total !== 1 ? 's' : ''}`}
+              {activeTab === 'payroll' && `${batchMeta.total} payroll batch${batchMeta.total !== 1 ? 'es' : ''}`}
+              {activeTab === 'preview' && (resubmittingBatch
+                ? `Editing adjustments & resubmitting rejected batch for ${formatMonth(resubmittingBatch.month)}`
+                : 'Enter monthly adjustments, preview net earnings and submit to bank')}
               {activeTab === 'settings' && 'Manage legal entity information, Ethiopian TIN, and funding bank details'}
             </p>
           </div>
@@ -472,13 +705,20 @@ function HRDashboard() {
                 </button>
               </>
             )}
-            {activeTab === 'employees' && employees.length > 0 && (
-              <button style={s.secondaryBtn} onClick={() => setActiveTab('preview')}>
+            {activeTab === 'employees' && empMeta.total > 0 && (
+              <button style={s.secondaryBtn} onClick={() => handleTabChange('preview')}>
                 💰 Go to Run Payroll
               </button>
             )}
           </div>
         </div>
+
+        {/* Suspended Company Warning */}
+        {(companyData?.status === 'suspended' || user.company_status === 'suspended') && (
+          <div style={s.warningBanner}>
+            ⚠️ Your company account is currently suspended. Read-only access and compliance exports remain available, while payroll submissions and employee changes are blocked.
+          </div>
+        )}
 
         {/* Message Banner */}
         {message && (
@@ -536,10 +776,38 @@ function HRDashboard() {
         {/* ── Employees Tab ────────────────────────────────────────────── */}
         {activeTab === 'employees' && (
           <div style={s.card}>
+            <div style={s.tableToolbar}>
+              <input
+                style={s.searchInput}
+                type="search"
+                placeholder="Search by name, email, position, or department..."
+                value={empSearch}
+                onChange={(e) => {
+                  const val = e.target.value
+                  setEmpSearch(val)
+                  setEmpPage(1)
+                  fetchEmployees(1, val, empStatusFilter)
+                }}
+              />
+              <select
+                style={s.selectInput}
+                value={empStatusFilter}
+                onChange={(e) => {
+                  const val = e.target.value
+                  setEmpStatusFilter(val)
+                  setEmpPage(1)
+                  fetchEmployees(1, empSearch, val)
+                }}
+              >
+                <option value="active">Active Employees</option>
+                <option value="inactive">Inactive Employees</option>
+                <option value="all">All Employees</option>
+              </select>
+            </div>
             {employees.length === 0 ? (
               <div style={s.empty}>
                 <div style={{ fontSize: '48px', marginBottom: '12px' }}>👥</div>
-                <p>No active employees found. Add your first employee using the button above.</p>
+                <p>No {empStatusFilter === 'all' ? '' : `${empStatusFilter} `}employees found.</p>
               </div>
             ) : (
               <table style={s.table}>
@@ -568,10 +836,21 @@ function HRDashboard() {
                         <td style={s.td}>ETB {Number(emp.basic_salary).toLocaleString()}</td>
                         <td style={s.td}>ETB {totalAllowances.toLocaleString()}</td>
                         <td style={s.td}>
-                          <span style={s.badge}>{emp.status}</span>
+                          <span style={{
+                            ...s.badge,
+                            background: emp.status === 'active' ? '#e1f5ee' : '#f1f5f9',
+                            color: emp.status === 'active' ? '#085041' : '#475569',
+                          }}>
+                            {emp.status}
+                          </span>
+                          {emp.login_active === false && (
+                            <div style={{ fontSize: '11px', color: '#991b1b', marginTop: '4px' }}>
+                              Login disabled
+                            </div>
+                          )}
                         </td>
                         <td style={s.td}>
-                          <div style={{ display: 'flex', gap: '8px' }}>
+                          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
                             <button
                               style={s.actionEditBtn}
                               onClick={() => handleOpenEdit(emp)}
@@ -579,13 +858,32 @@ function HRDashboard() {
                             >
                               ✏️ Edit
                             </button>
-                            <button
-                              style={s.actionDeleteBtn}
-                              onClick={() => handleDeactivateEmployee(emp)}
-                              title="Deactivate Employee"
-                            >
-                              🛑 Deactivate
-                            </button>
+                            {emp.login_active !== null && (
+                              <button
+                                style={s.actionViewBtn}
+                                onClick={() => handleToggleEmployeeLogin(emp)}
+                                title={emp.login_active ? 'Revoke portal login' : 'Restore portal login'}
+                              >
+                                {emp.login_active ? '🔒 Revoke Login' : '🔓 Enable Login'}
+                              </button>
+                            )}
+                            {emp.status === 'active' ? (
+                              <button
+                                style={s.actionDeleteBtn}
+                                onClick={() => handleDeactivateEmployee(emp)}
+                                title="Deactivate Employee"
+                              >
+                                🛑 Deactivate
+                              </button>
+                            ) : (
+                              <button
+                                style={s.actionViewBtn}
+                                onClick={() => handleReactivateEmployee(emp)}
+                                title="Reactivate Employee"
+                              >
+                                ♻️ Reactivate
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -594,16 +892,53 @@ function HRDashboard() {
                 </tbody>
               </table>
             )}
+            <PaginationBar
+              meta={empMeta}
+              onPageChange={(page) => {
+                setEmpPage(page)
+                fetchEmployees(page, empSearch, empStatusFilter)
+              }}
+            />
           </div>
         )}
 
         {/* ── Payroll History Tab ──────────────────────────────────────── */}
         {activeTab === 'payroll' && (
           <div style={s.card}>
+            <div style={s.tableToolbar}>
+              <input
+                style={s.searchInput}
+                type="search"
+                placeholder="Search by month (YYYY-MM) or bank reference..."
+                value={batchSearch}
+                onChange={(e) => {
+                  const val = e.target.value
+                  setBatchSearch(val)
+                  setBatchPage(1)
+                  fetchBatches(1, val, batchStatusFilter)
+                }}
+              />
+              <select
+                style={s.selectInput}
+                value={batchStatusFilter}
+                onChange={(e) => {
+                  const val = e.target.value
+                  setBatchStatusFilter(val)
+                  setBatchPage(1)
+                  fetchBatches(1, batchSearch, val)
+                }}
+              >
+                <option value="">All Statuses</option>
+                <option value="draft">Draft</option>
+                <option value="submitted">Submitted</option>
+                <option value="processed">Processed</option>
+                <option value="bank_rejected">Bank Rejected</option>
+              </select>
+            </div>
             {batches.length === 0 ? (
               <div style={s.empty}>
                 <div style={{ fontSize: '48px', marginBottom: '12px' }}>💰</div>
-                <p>No payroll batches submitted yet. Go to Run Payroll to submit your first batch.</p>
+                <p>No payroll batches found. Go to Run Payroll to submit your first batch.</p>
               </div>
             ) : (
               <table style={s.table}>
@@ -616,8 +951,8 @@ function HRDashboard() {
                 </thead>
                 <tbody>
                   {batches.map(batch => (
-                    <>
-                      <tr key={batch.id} style={s.tr}>
+                    <Fragment key={batch.id}>
+                      <tr style={s.tr}>
                         <td style={s.td}>
                           <strong>{formatMonth(batch.month)}</strong>
                         </td>
@@ -641,7 +976,7 @@ function HRDashboard() {
                         </td>
                         <td style={s.td}>{new Date(batch.created_at).toLocaleDateString()}</td>
                         <td style={s.td}>
-                          <div style={{ display: 'flex', gap: '8px' }}>
+                          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                             <button
                               style={s.actionViewBtn}
                               onClick={() => handleViewBatchDetails(batch)}
@@ -649,14 +984,41 @@ function HRDashboard() {
                             >
                               👁️ Details
                             </button>
+                            {batch.status === 'draft' && (
+                              <>
+                                <button
+                                  style={s.actionEditBtn}
+                                  onClick={() => handleResumeDraft(batch)}
+                                  disabled={loading}
+                                >
+                                  ✏️ Resume Draft
+                                </button>
+                                <button
+                                  style={s.actionDeleteBtn}
+                                  onClick={() => handleDeleteDraft(batch)}
+                                  disabled={loading}
+                                >
+                                  🗑️ Delete
+                                </button>
+                              </>
+                            )}
                             {batch.status === 'bank_rejected' && (
-                              <button
-                                style={s.resubmitBtn}
-                                onClick={() => handleResubmitPayroll(batch)}
-                                disabled={loading}
-                              >
-                                🔄 Resubmit
-                              </button>
+                              <>
+                                <button
+                                  style={s.actionEditBtn}
+                                  onClick={() => handleStartEditResubmit(batch)}
+                                  disabled={loading}
+                                >
+                                  ✏️ Edit & Resubmit
+                                </button>
+                                <button
+                                  style={s.resubmitBtn}
+                                  onClick={() => handleResubmitPayroll(batch)}
+                                  disabled={loading}
+                                >
+                                  🔄 Quick Resubmit
+                                </button>
+                              </>
                             )}
                           </div>
                         </td>
@@ -669,17 +1031,67 @@ function HRDashboard() {
                           </td>
                         </tr>
                       )}
-                    </>
+                    </Fragment>
                   ))}
                 </tbody>
               </table>
             )}
+            <PaginationBar
+              meta={batchMeta}
+              onPageChange={(page) => {
+                setBatchPage(page)
+                fetchBatches(page, batchSearch, batchStatusFilter)
+              }}
+            />
           </div>
         )}
 
         {/* ── Run Payroll Tab (Adjustments & Preview) ───────────────────── */}
         {activeTab === 'preview' && (
           <div>
+            {resubmittingBatch && (
+              <div style={s.resubmitBanner}>
+                <div>
+                  <strong>Editing Rejected Batch ({formatMonth(resubmittingBatch.month)})</strong>
+                  {resubmittingBatch.rejection_reason && (
+                    <div style={{ fontSize: '12px', marginTop: '2px' }}>
+                      Bank reason: {resubmittingBatch.rejection_reason}
+                    </div>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  style={s.cancelBtn}
+                  onClick={() => {
+                    setResubmittingBatch(null)
+                    setAdjustments({})
+                    setPreview(null)
+                  }}
+                >
+                  Cancel Resubmit Edit
+                </button>
+              </div>
+            )}
+
+            {draftBatch && !resubmittingBatch && (
+              <div style={s.resubmitBanner}>
+                <div>
+                  <strong>Editing Draft Batch ({formatMonth(draftBatch.month)})</strong>
+                </div>
+                <button
+                  type="button"
+                  style={s.cancelBtn}
+                  onClick={() => {
+                    setDraftBatch(null)
+                    setAdjustments({})
+                    setPreview(null)
+                  }}
+                >
+                  Clear Draft Selection
+                </button>
+              </div>
+            )}
+
             {/* Step 1: Adjustments & Target Month Selection */}
             {!preview ? (
               <div>
@@ -692,19 +1104,32 @@ function HRDashboard() {
                       type="month"
                       style={s.monthInput}
                       value={targetMonth}
+                      disabled={Boolean(resubmittingBatch)}
                       onChange={(e) => setTargetMonth(e.target.value)}
                     />
                     <span style={{ fontSize: '13px', color: '#666' }}>
                       Selected: <strong>{formatMonth(targetMonth)}</strong>
                     </span>
                   </div>
-                  <button
-                    style={s.primaryBtn}
-                    onClick={handlePreviewPayroll}
-                    disabled={loading || employees.length === 0}
-                  >
-                    {loading ? 'Calculating...' : '📋 Calculate & Preview Payroll'}
-                  </button>
+                  <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+                    {!resubmittingBatch && (
+                      <button
+                        type="button"
+                        style={s.secondaryBtn}
+                        onClick={handleSaveDraft}
+                        disabled={loading || payrollEmployees.length === 0}
+                      >
+                        💾 Save as Draft
+                      </button>
+                    )}
+                    <button
+                      style={s.primaryBtn}
+                      onClick={handlePreviewPayroll}
+                      disabled={loading || payrollEmployees.length === 0}
+                    >
+                      {loading ? 'Calculating...' : '📋 Calculate & Preview Payroll'}
+                    </button>
+                  </div>
                 </div>
 
                 <div style={s.card}>
@@ -717,7 +1142,7 @@ function HRDashboard() {
                     </div>
                   </div>
 
-                  {employees.length === 0 ? (
+                  {payrollEmployees.length === 0 ? (
                     <div style={s.empty}>
                       <p>No active employees found to run payroll. Please add employees first.</p>
                     </div>
@@ -731,7 +1156,7 @@ function HRDashboard() {
                         </tr>
                       </thead>
                       <tbody>
-                        {employees.map(emp => {
+                        {payrollEmployees.map(emp => {
                           const empAdj = adjustments[emp.id] || {}
                           return (
                             <tr key={emp.id} style={s.tr}>
@@ -793,11 +1218,21 @@ function HRDashboard() {
                     </table>
                   )}
 
-                  <div style={{ padding: '16px 20px', background: '#fafafa', borderTop: '1px solid #f0f0f0', display: 'flex', justifyContent: 'flex-end' }}>
+                  <div style={{ padding: '16px 20px', background: '#fafafa', borderTop: '1px solid #f0f0f0', display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
+                    {!resubmittingBatch && (
+                      <button
+                        type="button"
+                        style={s.secondaryBtn}
+                        onClick={handleSaveDraft}
+                        disabled={loading || payrollEmployees.length === 0}
+                      >
+                        💾 Save as Draft
+                      </button>
+                    )}
                     <button
                       style={s.primaryBtn}
                       onClick={handlePreviewPayroll}
-                      disabled={loading || employees.length === 0}
+                      disabled={loading || payrollEmployees.length === 0}
                     >
                       {loading ? 'Calculating...' : '📋 Calculate & Preview Payroll'}
                     </button>
@@ -810,7 +1245,7 @@ function HRDashboard() {
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
                   <div>
                     <h2 style={{ fontSize: '18px', fontWeight: '700', color: '#1a1a2e', margin: 0 }}>
-                      Previewing Payroll for {formatMonth(targetMonth)}
+                      Previewing {resubmittingBatch ? 'Resubmission' : 'Payroll'} for {formatMonth(targetMonth)}
                     </h2>
                     <p style={{ fontSize: '12px', color: '#666', margin: '4px 0 0 0' }}>
                       Review calculated taxes (Ethiopian PAYE), pension contributions, and net payouts.
@@ -820,11 +1255,21 @@ function HRDashboard() {
                     <button style={s.cancelBtn} onClick={() => setPreview(null)}>
                       ✏️ Edit Adjustments
                     </button>
-                    <button style={s.primaryBtn} onClick={handleSubmitPayroll} disabled={loading}>
-                      {loading ? 'Submitting...' : '🚀 Submit to Bank'}
+                    <button
+                      style={{ ...s.primaryBtn, opacity: preview.has_negative_net ? 0.5 : 1 }}
+                      onClick={handleSubmitPayroll}
+                      disabled={loading || preview.has_negative_net}
+                    >
+                      {loading ? 'Submitting...' : (resubmittingBatch ? '🔄 Resubmit to Bank' : '🚀 Submit to Bank')}
                     </button>
                   </div>
                 </div>
+
+                {preview.has_negative_net && (
+                  <div style={s.warningBanner}>
+                    ⚠️ One or more employees have negative net pay because deductions exceed earnings. Reduce deductions before submitting.
+                  </div>
+                )}
 
                 {/* Summary Cards */}
                 <div style={s.statsRow}>
@@ -853,7 +1298,13 @@ function HRDashboard() {
                     </thead>
                     <tbody>
                       {preview.employees.map(emp => (
-                        <tr key={emp.employee_id} style={s.tr}>
+                        <tr
+                          key={emp.employee_id}
+                          style={{
+                            ...s.tr,
+                            background: emp.has_negative_net ? '#fff5f5' : undefined,
+                          }}
+                        >
                           <td style={s.td}>
                             <div style={s.empName}>{emp.full_name}</div>
                           </td>
@@ -867,7 +1318,7 @@ function HRDashboard() {
                           <td style={{ ...s.td, color: '#BA7517' }}>ETB {Number(emp.employee_pension).toLocaleString()}</td>
                           <td style={s.td}>ETB {Number(emp.total_deductions).toLocaleString()}</td>
                           <td style={s.td}>
-                            <strong style={{ color: '#085041' }}>
+                            <strong style={{ color: emp.has_negative_net ? '#b91c1c' : '#085041' }}>
                               ETB {Number(emp.net_salary).toLocaleString()}
                             </strong>
                           </td>
@@ -880,8 +1331,12 @@ function HRDashboard() {
                     <button style={s.cancelBtn} onClick={() => setPreview(null)}>
                       ✏️ Edit Adjustments
                     </button>
-                    <button style={s.primaryBtn} onClick={handleSubmitPayroll} disabled={loading}>
-                      {loading ? 'Submitting...' : '🚀 Submit to Bank'}
+                    <button
+                      style={{ ...s.primaryBtn, opacity: preview.has_negative_net ? 0.5 : 1 }}
+                      onClick={handleSubmitPayroll}
+                      disabled={loading || preview.has_negative_net}
+                    >
+                      {loading ? 'Submitting...' : (resubmittingBatch ? '🔄 Resubmit to Bank' : '🚀 Submit to Bank')}
                     </button>
                   </div>
                 </div>
@@ -1614,6 +2069,27 @@ const s = {
     border: '1px solid #cbd5e1', borderRadius: '6px',
     fontSize: '12px', fontWeight: '600', cursor: 'pointer',
     transition: 'all 0.2s ease',
+  },
+  tableToolbar: {
+    display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap',
+    padding: '14px 16px', borderBottom: '1px solid #f0f0f0', background: '#fafafa',
+  },
+  searchInput: {
+    flex: 1, minWidth: '220px', padding: '8px 12px', border: '1px solid #d1d5db',
+    borderRadius: '8px', fontSize: '13px', outline: 'none', background: '#fff',
+  },
+  selectInput: {
+    padding: '8px 12px', border: '1px solid #d1d5db', borderRadius: '8px',
+    fontSize: '13px', outline: 'none', background: '#fff',
+  },
+  resubmitBanner: {
+    background: '#fffbeb', border: '1px solid #fcd34d', color: '#92400e',
+    padding: '12px 16px', borderRadius: '10px', marginBottom: '16px',
+    display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px',
+  },
+  warningBanner: {
+    background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b',
+    padding: '12px 16px', borderRadius: '10px', marginBottom: '16px', fontSize: '13px', fontWeight: '600',
   },
 }
 

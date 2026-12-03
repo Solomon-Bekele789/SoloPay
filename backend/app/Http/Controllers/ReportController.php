@@ -14,7 +14,7 @@ class ReportController extends Controller
      */
     public function exportPayrollRegister(Request $request, PayrollBatch $payrollBatch): StreamedResponse
     {
-        $this->authorizeAccess($request, $payrollBatch);
+        $this->authorizeAccess($request, $payrollBatch, allowBankOfficer: true);
         $payrollBatch->load('company', 'salaryRecords.employee');
 
         $company = $payrollBatch->company;
