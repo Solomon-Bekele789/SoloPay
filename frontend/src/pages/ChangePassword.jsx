@@ -65,8 +65,9 @@ function ChangePassword() {
         <div style={s.iconBox}>🔐</div>
         <h1 style={s.title}>Change Your Password</h1>
         <p style={s.subtitle}>
-          Welcome, <strong>{user.name}</strong>! For your security, you must set a
-          new password before continuing.
+          {user.must_change_password
+            ? <>Welcome, <strong>{user.name}</strong>! For your security, you must set a new password before continuing.</>
+            : <>Update the password for <strong>{user.name || user.email}</strong>.</>}
         </p>
 
         {error && <div style={s.errorBox}>{error}</div>}
@@ -135,6 +136,22 @@ function ChangePassword() {
           >
             {loading ? 'Changing Password...' : '🔐 Set New Password & Continue'}
           </button>
+
+          {!user.must_change_password && (
+            <button
+              type="button"
+              style={s.backBtn}
+              onClick={() => {
+                const role = user.role
+                if (role === 'hr') navigate('/hr/dashboard')
+                else if (role === 'bank_officer') navigate('/bank/dashboard')
+                else if (role === 'admin') navigate('/admin/dashboard')
+                else navigate('/employee/portal')
+              }}
+            >
+              ← Back to Dashboard
+            </button>
+          )}
         </form>
 
       </div>
@@ -184,6 +201,12 @@ const s = {
     background: 'linear-gradient(135deg, #0f3460, #1a1a2e)',
     color: '#fff', border: 'none', borderRadius: '8px',
     fontSize: '15px', fontWeight: '600', cursor: 'pointer',
+  },
+  backBtn: {
+    width: '100%', padding: '11px', marginTop: '10px',
+    background: '#f5f6fa', color: '#374151',
+    border: '1px solid #d1d5db', borderRadius: '8px',
+    fontSize: '14px', fontWeight: '500', cursor: 'pointer',
   },
 }
 

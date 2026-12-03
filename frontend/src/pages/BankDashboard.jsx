@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import api from '../api/axios'
+import { PaginationBar } from '../components/PaginationBar'
 
 function BankDashboard() {
   const navigate = useNavigate()
@@ -8,23 +9,34 @@ function BankDashboard() {
 
   const [activeTab, setActiveTab] = useState('pending')
   const [batches, setBatches] = useState([])
+  const [pendingMeta, setPendingMeta] = useState({ current_page: 1, last_page: 1, total: 0 })
+  const [pendingSearch, setPendingSearch] = useState('')
+  const [pendingPage, setPendingPage] = useState(1)
+
   const [historyBatches, setHistoryBatches] = useState([])
+  const [historyMeta, setHistoryMeta] = useState({ current_page: 1, last_page: 1, total: 0 })
+  const [historySearch, setHistorySearch] = useState('')
+  const [historyStatus, setHistoryStatus] = useState('')
+  const [historyPage, setHistoryPage] = useState(1)
+
   const [selected, setSelected] = useState(null)
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(true)
   const [message, setMessage] = useState('')
   const [rejectReason, setRejectReason] = useState('')
   const [showRejectForm, setShowRejectForm] = useState(false)
 
-  useEffect(() => {
-    fetchPending()
-    fetchHistory()
-  }, [])
-
-  const fetchPending = async () => {
+  const fetchPending = async (page = pendingPage, search = pendingSearch) => {
     setLoading(true)
     try {
-      const res = await api.get('/bank/pending')
-      setBatches(res.data)
+      const res = await api.get('/bank/pending', {
+        params: { page, per_page: 15, search: search || undefined },
+      })
+      setBatches(res.data.data || [])
+      setPendingMeta({
+        current_page: res.data.current_page || 1,
+        last_page: res.data.last_page || 1,
+        total: res.data.total ?? 0,
+      })
     } catch (err) {
       setMessage(err.userMessage || err.response?.data?.message || 'Failed to load pending payroll requests')
     } finally {
@@ -32,14 +44,62 @@ function BankDashboard() {
     }
   }
 
-  const fetchHistory = async () => {
+  const fetchHistory = async (page = historyPage, search = historySearch, status = historyStatus) => {
     try {
-      const res = await api.get('/bank/history')
-      setHistoryBatches(res.data)
+      const res = await api.get('/bank/history', {
+        params: {
+          page,
+          per_page: 15,
+          search: search || undefined,
+          status: status || undefined,
+        },
+      })
+      setHistoryBatches(res.data.data || [])
+      setHistoryMeta({
+        current_page: res.data.current_page || 1,
+        last_page: res.data.last_page || 1,
+        total: res.data.total ?? 0,
+      })
     } catch (err) {
       console.error('Failed to load payroll history:', err)
     }
   }
+
+  useEffect(() => {
+    let active = true
+    api.get('/bank/pending', { params: { page: 1, per_page: 15 } })
+      .then((res) => {
+        if (!active) return
+        setBatches(res.data.data || [])
+        setPendingMeta({
+          current_page: res.data.current_page || 1,
+          last_page: res.data.last_page || 1,
+          total: res.data.total ?? 0,
+        })
+      })
+      .catch((err) => {
+        if (active) setMessage(err.userMessage || err.response?.data?.message || 'Failed to load pending payroll requests')
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+
+    api.get('/bank/history', { params: { page: 1, per_page: 15 } })
+      .then((res) => {
+        if (!active) return
+        setHistoryBatches(res.data.data || [])
+        setHistoryMeta({
+          current_page: res.data.current_page || 1,
+          last_page: res.data.last_page || 1,
+          total: res.data.total ?? 0,
+        })
+      })
+      .catch((err) => {
+        console.error('Failed to load payroll history:', err)
+      })
+
+    return () => { active = false }
+  }, [])
 
   const handleTabChange = (tab) => {
     setActiveTab(tab)
@@ -53,13 +113,28 @@ function BankDashboard() {
   const handleApprove = async (batch) => {
     setLoading(true)
     try {
-      await api.post(`/bank/approve/${batch.id}`)
-      setMessage(`✅ Payroll for ${formatMonth(batch.month)} approved! Salaries processed successfully.`)
+      const res = await api.post(`/bank/approve/${batch.id}`)
+      setMessage(`✅ ${res.data.message || `Payroll for ${formatMonth(batch.month)} processed.`}`)
       setSelected(null)
       fetchPending()
       fetchHistory()
     } catch (err) {
       setMessage(err.response?.data?.message || 'Approval failed')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const handleRetryFailed = async (batch) => {
+    setLoading(true)
+    try {
+      const res = await api.post(`/bank/retry/${batch.id}`)
+      setMessage(`🔄 ${res.data.message}`)
+      setSelected(res.data.batch)
+      fetchPending()
+      fetchHistory()
+    } catch (err) {
+      setMessage(err.response?.data?.message || 'Retry failed')
     } finally {
       setLoading(false)
     }
@@ -101,14 +176,20 @@ function BankDashboard() {
       link.remove()
       window.URL.revokeObjectURL(url)
       setMessage(`✅ Report "${filename}" downloaded successfully.`)
-    } catch (err) {
+    } catch {
       setMessage('Failed to download report. Please try again.')
     }
   }
 
-  const handleLogout = () => {
-    localStorage.clear()
-    navigate('/login')
+  const handleLogout = async () => {
+    try {
+      await api.post('/logout')
+    } catch {
+      // Ignore network/token errors on logout
+    } finally {
+      localStorage.clear()
+      navigate('/login')
+    }
   }
 
   const formatMonth = (month) => {
@@ -150,20 +231,25 @@ function BankDashboard() {
             onClick={() => handleTabChange('pending')}
           >
             <span>📥 Pending Requests</span>
-            <span style={s.badgeCount}>{batches.length}</span>
+            <span style={s.badgeCount}>{pendingMeta.total}</span>
           </button>
           <button
             style={{ ...s.navBtn, ...(activeTab === 'history' ? s.navBtnActive : {}) }}
             onClick={() => handleTabChange('history')}
           >
             <span>📜 Disbursement History</span>
-            <span style={s.badgeCount}>{historyBatches.length}</span>
+            <span style={s.badgeCount}>{historyMeta.total}</span>
           </button>
         </nav>
 
-        <button style={s.logoutBtn} onClick={handleLogout}>
-          🚪 Logout
-        </button>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+          <button style={s.logoutBtn} onClick={() => navigate('/change-password')}>
+            🔐 Change Password
+          </button>
+          <button style={s.logoutBtn} onClick={handleLogout}>
+            🚪 Logout
+          </button>
+        </div>
       </div>
 
       {/* Main Content */}
@@ -181,8 +267,8 @@ function BankDashboard() {
               {selected
                 ? `Reviewing records for ${formatMonth(selected.month)} · Status: ${selected.status.toUpperCase()}`
                 : activeTab === 'pending'
-                  ? `${batches.length} payroll batch${batches.length !== 1 ? 'es' : ''} awaiting bank review`
-                  : `${historyBatches.length} past batch${historyBatches.length !== 1 ? 'es' : ''} on record`}
+                  ? `${pendingMeta.total} payroll batch${pendingMeta.total !== 1 ? 'es' : ''} awaiting bank review`
+                  : `${historyMeta.total} past batch${historyMeta.total !== 1 ? 'es' : ''} on record`}
             </p>
           </div>
           {selected && (
@@ -207,6 +293,20 @@ function BankDashboard() {
         {/* ── TAB 1: PENDING BATCHES ────────────────────────────────────── */}
         {!selected && activeTab === 'pending' && (
           <div>
+            <div style={s.toolbar}>
+              <input
+                style={s.searchInput}
+                type="search"
+                placeholder="Search by company name or month (YYYY-MM)..."
+                value={pendingSearch}
+                onChange={(e) => {
+                  const val = e.target.value
+                  setPendingSearch(val)
+                  setPendingPage(1)
+                  fetchPending(1, val)
+                }}
+              />
+            </div>
             {loading && (
               <div style={s.empty}>Loading pending payroll requests...</div>
             )}
@@ -263,12 +363,49 @@ function BankDashboard() {
                 </div>
               </div>
             ))}
+            <div style={s.card}>
+              <PaginationBar
+                meta={pendingMeta}
+                onPageChange={(page) => {
+                  setPendingPage(page)
+                  fetchPending(page, pendingSearch)
+                }}
+              />
+            </div>
           </div>
         )}
 
         {/* ── TAB 2: PROCESSED & HISTORY BATCHES ───────────────────────── */}
         {!selected && activeTab === 'history' && (
           <div style={s.card}>
+            <div style={{ ...s.toolbar, padding: '14px 16px', marginBottom: 0, borderBottom: '1px solid #f0f0f0' }}>
+              <input
+                style={s.searchInput}
+                type="search"
+                placeholder="Search company, month, or bank reference..."
+                value={historySearch}
+                onChange={(e) => {
+                  const val = e.target.value
+                  setHistorySearch(val)
+                  setHistoryPage(1)
+                  fetchHistory(1, val, historyStatus)
+                }}
+              />
+              <select
+                style={s.selectInput}
+                value={historyStatus}
+                onChange={(e) => {
+                  const val = e.target.value
+                  setHistoryStatus(val)
+                  setHistoryPage(1)
+                  fetchHistory(1, historySearch, val)
+                }}
+              >
+                <option value="">All Statuses</option>
+                <option value="processed">Processed</option>
+                <option value="bank_rejected">Rejected</option>
+              </select>
+            </div>
             {historyBatches.length === 0 ? (
               <div style={s.empty}>
                 <div style={{ fontSize: '48px', marginBottom: '12px' }}>📜</div>
@@ -335,6 +472,13 @@ function BankDashboard() {
                 </tbody>
               </table>
             )}
+            <PaginationBar
+              meta={historyMeta}
+              onPageChange={(page) => {
+                setHistoryPage(page)
+                fetchHistory(page, historySearch, historyStatus)
+              }}
+            />
           </div>
         )}
 
@@ -424,8 +568,16 @@ function BankDashboard() {
                       <td style={s.td}>
                         <span style={{
                           ...s.badge,
-                          background: record.payment_status === 'paid' ? '#e1f5ee' : '#faeeda',
-                          color: record.payment_status === 'paid' ? '#085041' : '#633806',
+                          background: record.payment_status === 'paid'
+                            ? '#e1f5ee'
+                            : record.payment_status === 'failed'
+                              ? '#fcebeb'
+                              : '#faeeda',
+                          color: record.payment_status === 'paid'
+                            ? '#085041'
+                            : record.payment_status === 'failed'
+                              ? '#791f1f'
+                              : '#633806',
                         }}>
                           {record.payment_status}
                         </span>
@@ -488,7 +640,7 @@ function BankDashboard() {
               )}
 
               {selected.status !== 'submitted' && (
-                <div style={s.actionBar}>
+                <div style={{ ...s.actionBar, justifyContent: 'space-between' }}>
                   <span style={{
                     ...s.badge,
                     background: statusColor(selected.status).bg,
@@ -498,6 +650,15 @@ function BankDashboard() {
                     This payroll has already been {selected.status}
                     {selected.rejection_reason && ` — Reason: "${selected.rejection_reason}"`}
                   </span>
+                  {selected.status === 'processed' && (selected.salary_records || []).some(r => r.payment_status === 'failed') && (
+                    <button
+                      style={s.approveBtn}
+                      onClick={() => handleRetryFailed(selected)}
+                      disabled={loading}
+                    >
+                      {loading ? 'Retrying...' : '🔄 Retry Failed Transfers'}
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -623,6 +784,17 @@ const s = {
     border: '1px solid #cbd5e1', borderRadius: '6px',
     fontSize: '12px', fontWeight: '600', cursor: 'pointer',
     transition: 'all 0.2s ease',
+  },
+  toolbar: {
+    display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap', marginBottom: '14px',
+  },
+  searchInput: {
+    flex: 1, minWidth: '220px', padding: '9px 12px', border: '1px solid #d1d5db',
+    borderRadius: '8px', fontSize: '13px', outline: 'none', background: '#fff',
+  },
+  selectInput: {
+    padding: '9px 12px', border: '1px solid #d1d5db', borderRadius: '8px',
+    fontSize: '13px', outline: 'none', background: '#fff',
   },
 }
 

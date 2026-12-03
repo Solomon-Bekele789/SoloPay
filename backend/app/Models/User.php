@@ -18,6 +18,7 @@ class User extends Authenticatable
         'company_id',
         'role',
         'must_change_password',
+        'is_active',
     ];
 
     protected $hidden = [
@@ -29,6 +30,7 @@ class User extends Authenticatable
         'email_verified_at'    => 'datetime',
         'password'             => 'hashed',
         'must_change_password' => 'boolean',
+        'is_active'            => 'boolean',
     ];
 
     public function company()
@@ -56,9 +58,7 @@ class User extends Authenticatable
             'reset_url' => $resetUrl,
         ]);
 
-        // Send the notification with the correct frontend URL
-        $this->notify(new ResetPassword($token, function ($notification, $url) use ($resetUrl) {
-            return $resetUrl;
-        }));
+        // Send the notification (URL formatted via ResetPassword::createUrlUsing in AppServiceProvider)
+        $this->notify(new ResetPassword($token));
     }
 }

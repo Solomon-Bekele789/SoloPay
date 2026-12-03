@@ -1,7 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
-import jsPDF from 'jspdf'
-import html2canvas from 'html2canvas'
 import api from '../api/axios'
 import { PayslipTemplate } from '../components/PayslipPDF'
 
@@ -10,30 +8,33 @@ function EmployeePortal() {
   const user = JSON.parse(localStorage.getItem('user') || '{}')
   const [records, setRecords] = useState([])
   const [selected, setSelected] = useState(null)
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(true)
   const [pdfLoading, setPdfLoading] = useState(false)
   const payslipRef = useRef(null)
 
-  useEffect(() => { fetchMyPayslips() }, [])
-
-  const fetchMyPayslips = async () => {
-    setLoading(true)
-    try {
-      // Secure endpoint — returns only the authenticated employee's own record (fix 2.3)
-      const res = await api.get('/employee/me')
-      setRecords(res.data.salary_records || [])
-    } catch (err) {
-      console.error(err)
-      // 401/403 handled globally by axios interceptor — redirects to login (fix 5.1)
-    } finally {
-      setLoading(false)
-    }
-  }
+  useEffect(() => {
+    let active = true
+    api.get('/employee/me')
+      .then((res) => {
+        if (active) setRecords(res.data.salary_records || [])
+      })
+      .catch((err) => {
+        console.error(err)
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => { active = false }
+  }, [])
 
   const downloadPayslip = async () => {
     if (!selected) return
     setPdfLoading(true)
     try {
+      const [{ default: html2canvas }, { default: jsPDF }] = await Promise.all([
+        import('html2canvas'),
+        import('jspdf'),
+      ])
       const element = payslipRef.current
       const canvas = await html2canvas(element, { scale: 2, useCORS: true, backgroundColor: '#ffffff' })
       const imgData = canvas.toDataURL('image/png')
@@ -49,9 +50,26 @@ function EmployeePortal() {
     }
   }
 
-  const handleLogout = () => {
-    localStorage.clear()
-    navigate('/login')
+  const handleLogout = async () => {
+    try {
+      await api.post('/logout')
+    } catch {
+      // Ignore network/token errors on logout
+    } finally {
+      localStorage.clear()
+      navigate('/login')
+    }
+  }
+
+  const formatMonth = (month) => {
+    if (!month) return null
+    try {
+      const [year, m] = month.split('-')
+      if (!year || !m) return month
+      return new Date(Number(year), Number(m) - 1).toLocaleString('en-US', { month: 'long', year: 'numeric' })
+    } catch {
+      return month
+    }
   }
 
   const totalEarned = records
@@ -81,7 +99,10 @@ function EmployeePortal() {
             {records.filter(r => r.payment_status === 'paid').length} payslips paid
           </div>
         </div>
-        <button style={s.logoutBtn} onClick={handleLogout}>🚪 Logout</button>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+          <button style={s.logoutBtn} onClick={() => navigate('/change-password')}>🔐 Change Password</button>
+          <button style={s.logoutBtn} onClick={handleLogout}>🚪 Logout</button>
+        </div>
       </div>
 
       {/* Main */}
@@ -93,7 +114,7 @@ function EmployeePortal() {
             <h1 style={s.pageTitle}>{selected ? 'Payslip Detail' : 'My Payslips'}</h1>
             <p style={s.pageSub}>
               {selected
-                ? `Payslip for ${selected.payroll_batch?.month}`
+                ? `Payslip for ${formatMonth(selected.payroll_batch?.month) || `#${selected.id}`}`
                 : `${records.length} payslip${records.length !== 1 ? 's' : ''} available`}
             </p>
           </div>
@@ -148,7 +169,7 @@ function EmployeePortal() {
                     <div style={s.payslipIcon}>📄</div>
                     <div>
                       <div style={s.payslipMonth}>
-                        {record.payroll_batch?.month || `Payslip #${record.id}`}
+                        {formatMonth(record.payroll_batch?.month) || `Payslip #${record.id}`}
                       </div>
                       <div style={s.payslipRef}>
                         Ref: {record.transaction_reference || 'Pending'}
@@ -195,7 +216,7 @@ function EmployeePortal() {
                   </div>
                 </div>
                 <div style={s.slipHeaderRight}>
-                  <div style={s.slipMonth}>{selected.payroll_batch?.month}</div>
+                  <div style={s.slipMonth}>{formatMonth(selected.payroll_batch?.month) || `Payslip #${selected.id}`}</div>
                   <div style={s.slipRef}>Ref: {selected.transaction_reference || 'Processing'}</div>
                 </div>
               </div>
@@ -224,6 +245,8 @@ function EmployeePortal() {
                     { label: 'Transport Allowance', value: selected.transport_allowance },
                     { label: 'Housing Allowance', value: selected.housing_allowance },
                     { label: 'Position Allowance', value: selected.position_allowance },
+                    { label: 'Overtime Pay', value: selected.overtime_pay },
+                    { label: 'Bonus', value: selected.bonus },
                   ].map(item => (
                     Number(item.value) > 0 && (
                       <div key={item.label} style={s.slipRow}>
@@ -245,12 +268,27 @@ function EmployeePortal() {
                   {[
                     { label: 'Income Tax (PAYE)', value: selected.income_tax, color: '#e53e3e' },
                     { label: 'Employee Pension (7%)', value: selected.employee_pension, color: '#e53e3e' },
+                    { label: 'Advance Deduction', value: selected.advance_deduction, color: '#e53e3e', conditional: true },
+                    { label: 'Unpaid Leave Deduction', value: selected.unpaid_leave_deduction, color: '#e53e3e', conditional: true },
                   ].map(item => (
-                    <div key={item.label} style={s.slipRow}>
-                      <span style={s.slipKey}>{item.label}</span>
-                      <span style={{ ...s.slipVal, color: item.color }}>- ETB {Number(item.value).toLocaleString()}</span>
-                    </div>
+                    (!item.conditional || Number(item.value) > 0) && (
+                      <div key={item.label} style={s.slipRow}>
+                        <span style={s.slipKey}>{item.label}</span>
+                        <span style={{ ...s.slipVal, color: item.color }}>- ETB {Number(item.value).toLocaleString()}</span>
+                      </div>
+                    )
                   ))}
+                  <div style={{ ...s.slipRow, ...s.slipTotal }}>
+                    <span style={s.slipKey}>Total Deductions</span>
+                    <span style={{ ...s.slipVal, fontWeight: '700', color: '#e53e3e' }}>
+                      - ETB {(
+                        Number(selected.income_tax || 0) +
+                        Number(selected.employee_pension || 0) +
+                        Number(selected.advance_deduction || 0) +
+                        Number(selected.unpaid_leave_deduction || 0)
+                      ).toLocaleString()}
+                    </span>
+                  </div>
                 </div>
               </div>
 

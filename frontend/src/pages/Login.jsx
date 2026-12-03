@@ -41,6 +41,9 @@ function Login() {
   return (
     <div style={s.page}>
       <div style={s.card}>
+        <div style={{ marginBottom: '12px' }}>
+          <Link to="/" style={{ ...s.link, fontSize: '12px' }}>← Back to SoloPay Website</Link>
+        </div>
 
         {/* Logo */}
         <div style={s.logoRow}>

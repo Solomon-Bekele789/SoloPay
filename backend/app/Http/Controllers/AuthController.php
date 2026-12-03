@@ -85,13 +85,20 @@ class AuthController extends Controller
             'password' => 'required',
         ]);
 
-        if (!Auth::attempt($request->only('email', 'password'))) {
+        $user = User::where('email', $request->email)->first();
+
+        if (!$user || !Hash::check($request->password, $user->password)) {
             throw ValidationException::withMessages([
                 'email' => ['The provided credentials are incorrect.'],
             ]);
         }
 
-        $user    = Auth::user();
+        if ($user->is_active === false) {
+            return response()->json([
+                'message' => 'Your account login access has been disabled. Please contact your HR administrator.',
+            ], 403);
+        }
+
         $company = $user->company;
         $token   = $user->createToken('auth_token')->plainTextToken;
 
@@ -105,6 +112,7 @@ class AuthController extends Controller
                 'company_id'           => $user->company_id,
                 'company'              => $company?->name,
                 'company_name'         => $company?->name,
+                'company_status'       => $company?->status,
                 'must_change_password' => $user->must_change_password,
             ],
         ]);
@@ -131,13 +139,14 @@ class AuthController extends Controller
         $company = $user->company;
 
         return response()->json([
-            'id'         => $user->id,
-            'name'       => $user->name,
-            'email'      => $user->email,
-            'role'       => $user->role,
-            'company_id' => $user->company_id,
-            'company'    => $company?->name,
-            'company_name'=> $company?->name,
+            'id'             => $user->id,
+            'name'           => $user->name,
+            'email'          => $user->email,
+            'role'           => $user->role,
+            'company_id'     => $user->company_id,
+            'company'        => $company?->name,
+            'company_name'   => $company?->name,
+            'company_status' => $company?->status,
         ]);
     }
 

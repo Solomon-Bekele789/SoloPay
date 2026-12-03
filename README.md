@@ -16,7 +16,7 @@ SoloPay is a full-stack payroll management, statutory compliance, and bank disbu
 - [Seeded Test Accounts](#seeded-test-accounts)
 - [Configuration](#configuration)
 - [API Reference](#api-reference)
-- [Testing](#testing)
+- [Testing & CI](#testing--ci)
 - [Deployment & Operations](#deployment--operations)
 - [Security Highlights](#security-highlights)
 
@@ -27,20 +27,21 @@ SoloPay is a full-stack payroll management, statutory compliance, and bank disbu
 ### Role-Based Portals
 - **HR Manager (`hr`)**
   - Self-service company registration and company profile/bank account management.
-  - Full employee lifecycle management (create, edit, view, soft-deactivate while preserving payroll history).
+  - Full employee lifecycle management: create, edit (with automatic user account email/name sync), soft-deactivate (preserving historical read-only payslips), reactivate rehired employees, and revoke/restore portal login access.
   - Bulk CSV employee onboarding with alias-normalized header mapping, row-level validation, automatic employee login provisioning, and downloadable CSV template (`GET /api/employees/template`).
-  - Interactive monthly payroll preview with per-employee variable adjustments (`overtime_pay`, `bonus`, `advance_deduction`, `unpaid_leave_deduction`).
-  - Duplicate-safe monthly payroll submission (`YYYY-MM` uniqueness per company) and recalculation/resubmission flow for bank-rejected batches.
+  - Monthly payroll **drafts** (`save`, `resume`, `update`, `delete`), interactive payroll preview with variable adjustments (`overtime_pay`, `bonus`, `advance_deduction`, `unpaid_leave_deduction`), negative net pay guards, duplicate-safe submission (`YYYY-MM` uniqueness per company), and recalculation/resubmission preserving or updating adjustments on bank-rejected batches.
+  - Server-side paginated and searchable employee and payroll batch tables.
 - **Bank Officer (`bank_officer`)**
-  - Review pending payroll batches with itemized salary breakdowns.
-  - Approve payroll batches to generate batch/per-employee transaction references, log simulated transfers (`transaction_logs`), mark salary records as paid, and dispatch asynchronous SMS alerts.
+  - Paginated, searchable queues for pending payroll batches and historical processed/rejected batches.
+  - Approve payroll batches through a pluggable bank disbursement gateway (`BankManager`), supporting per-record `paid`/`failed` statuses, retrying failed transfers (`POST /api/bank/retry/{payrollBatch}`), logging transfers in `transaction_logs`, and dispatching asynchronous SMS alerts.
   - Reject payroll batches with documented reasons so HR can revise and resubmit.
-  - Browse processed and rejected payroll history.
 - **Administrator (`admin`)**
-  - Dedicated dashboard to list, provision, and remove bank officer accounts with safeguards preventing self-deletion or removal of the last active bank officer.
+  - Manage bank officer accounts (list, provision, delete with safeguards against self-deletion or removing the last active officer).
+  - Manage registered companies (search, filter, activate/suspend with enforcement blocking HR mutations while suspended).
+  - Inspect paginated **Audit Logs**, **SMS Logs** (with manual retry for pending/failed SMS), and **Transaction Logs** (with masked account numbers).
 - **Employee (`employee`)**
-  - Personal payslip portal showing earnings, statutory deductions, payment status, and transaction references.
-  - One-click client-side **A4 PDF payslip export** (`jsPDF` + `html2canvas`).
+  - Personal payslip portal showing formatted pay periods, full earnings and deductions breakdowns (including overtime, bonus, advances, and unpaid leave), payment status, and transaction references.
+  - On-demand client-side **A4 PDF payslip export** (lazy-loaded `jsPDF` + `html2canvas`).
 
 ### Ethiopian Payroll & Compliance Engine
 - **Progressive PAYE Calculation (`App\Services\PayrollCalculator`)**: Implements Ethiopia's 7-tier progressive employment income tax brackets (Proclamation No. 979/2016) via the `tax_brackets` table, with automatic statutory fallback.
@@ -53,12 +54,12 @@ SoloPay is a full-stack payroll management, statutory compliance, and bank disbu
   - **POESSA / PSSSA Pension Schedule** — 7% employee + 11% employer (18% total) contribution schedule.
   - **Commercial Bank Bulk Disbursement File** — beneficiary accounts, net ETB amounts, references, and narrations.
 
-### Asynchronous SMS Notification Pipeline
-- Dispatches `SendSalaryDisbursementSms` queued jobs (`tries = 3`, `timeout = 30`) upon payroll approval and logs results to `sms_logs`.
-- Pluggable `SmsManager` supporting:
-  - `log` — offline/local development logging
-  - `africastalking` — Africa's Talking (sandbox & production) with `+251` Ethiopian phone normalization
-  - `afromessage` — AfroMessage Ethiopian telco gateway with `+251` normalization
+### Pluggable Bank & SMS Gateways
+- **Bank Disbursement (`App\Services\Bank\BankManager`)**:
+  - `simulated` — local/demo simulated transfers
+  - `cbe` / `awash` — HTTP API driver (`HttpBankApiDriver`) ready for commercial bank credentials
+- **Asynchronous SMS (`SendSalaryDisbursementSms` + `SmsManager`)**:
+  - Queued job (`tries = 3`, `timeout = 30`) supporting `log`, `africastalking`, and `afromessage` drivers with `+251` Ethiopian phone normalization.
 
 ---
 
@@ -69,8 +70,8 @@ SoloPay is a full-stack payroll management, statutory compliance, and bank disbu
 | **Backend** | PHP `^8.3`, Laravel `^13.0`, Laravel Sanctum `^4.3` |
 | **Database & Queue** | MySQL (default; SQLite supported for testing), Laravel Database Queue |
 | **Frontend** | React `^19.2`, Vite `^8.0`, React Router DOM `^7.15`, Axios `^1.16` |
-| **PDF Export** | `jspdf`, `html2canvas` |
-| **Testing & Tooling** | PHPUnit `^12.5`, Laravel Pint, ESLint |
+| **PDF Export** | `jspdf`, `html2canvas` (dynamically imported on demand) |
+| **Testing & CI** | PHPUnit `^12.5`, Node Test Runner + Vite SSR smoke tests, ESLint, GitHub Actions |
 
 ---
 
@@ -78,33 +79,38 @@ SoloPay is a full-stack payroll management, statutory compliance, and bank disbu
 
 ```text
 SoloPay/
+├── .github/workflows/ci.yml          # Automated backend & frontend CI pipeline
 ├── backend/                          # Laravel 13 REST API
 │   ├── app/
 │   │   ├── Http/
 │   │   │   ├── Controllers/          # Auth, Admin, Company, Employee, Payroll, Bank, Report
-│   │   │   └── Middleware/           # CheckRole RBAC middleware
+│   │   │   └── Middleware/           # CheckRole, CheckActiveCompany
 │   │   ├── Jobs/                     # SendSalaryDisbursementSms queued job
 │   │   ├── Mail/                     # Employee & Bank Officer welcome mailables
 │   │   ├── Models/                   # User, Company, Employee, PayrollBatch, SalaryRecord, TaxBracket, TransactionLog, SmsLog, AuditLog
-│   │   └── Services/                 # PayrollCalculator, AuditLogger, Sms/ (SmsManager & drivers)
-│   ├── config/
-│   │   ├── cors.php                  # FRONTEND_URL-driven CORS origins
-│   │   ├── payroll.php               # Pension rates, taxable components, currency (ETB)
-│   │   └── sms.php                   # SMS gateway driver configuration
+│   │   └── Services/
+│   │       ├── Bank/                 # BankGatewayInterface, BankManager & drivers
+│   │       ├── Sms/                  # SmsGatewayInterface, SmsManager & drivers
+│   │       ├── PayrollCalculator.php
+│   │       └── AuditLogger.php
+│   ├── config/                       # bank.php, cors.php, payroll.php, sms.php
 │   ├── database/
-│   │   ├── migrations/               # Schema migrations (users, companies, employees, batches, logs, etc.)
+│   │   ├── migrations/               # Schema migrations
 │   │   └── seeders/                  # TaxBracketSeeder, BankOfficerSeeder, TestDataSeeder
 │   ├── docs/                         # DEPLOYMENT.md, OPERATIONAL.md, BACKUP.md
-│   ├── routes/api.php                # API routes grouped by role
-│   ├── tests/Unit/                   # PayrollCalculatorTest, EmployeeImportTest, SmsGatewayTest
+│   ├── routes/api.php                # Role-grouped API routes
+│   ├── tests/                        # Unit & Feature test suites
 │   ├── .env.example
 │   └── env.production.example
+├── docs/COMPLETION_PLAN.md           # Implementation & hardening roadmap
 ├── frontend/                         # React + Vite SPA
 │   ├── src/
 │   │   ├── api/axios.js              # Sanctum Bearer token & 401/403 interceptor
-│   │   ├── Components/PayslipPDF.jsx # Printable A4 payslip template & PDF hook
-│   │   ├── pages/                    # Login, Register, Forgot/Reset/ChangePassword, HRDashboard, BankDashboard, AdminDashboard, EmployeePortal
+│   │   ├── components/               # PayslipPDF.jsx, PaginationBar.jsx
+│   │   ├── hooks/usePayslipPDF.js    # Lazy PDF export hook
+│   │   ├── pages/                    # LandingPage, Login, Register, Forgot/Reset/ChangePassword, HRDashboard, BankDashboard, AdminDashboard, EmployeePortal
 │   │   └── App.jsx                   # Role-guarded routes & forced password-change guard
+│   ├── tests/smoke.test.mjs          # Component & page SSR smoke tests
 │   └── .env.example
 └── README.md
 ```
@@ -115,7 +121,7 @@ SoloPay/
 
 ### Prerequisites
 
-- **PHP** >= 8.3 (with `pdo_mysql` / `pdo_sqlite`, `openssl`, `mbstring`, `tokenizer`, `xml`)
+- **PHP** >= 8.3 (with `pdo_mysql`, `pdo_sqlite`, `openssl`, `mbstring`, `tokenizer`, `xml`)
 - **Composer**
 - **Node.js** & **npm**
 - **MySQL** 8.x (or compatible MariaDB / SQLite for local testing)
@@ -129,18 +135,7 @@ cp .env.example .env
 php artisan key:generate
 ```
 
-Update `backend/.env` with your database credentials:
-
-```env
-DB_CONNECTION=mysql
-DB_HOST=127.0.0.1
-DB_PORT=3306
-DB_DATABASE=solopay
-DB_USERNAME=root
-DB_PASSWORD=
-```
-
-Run migrations and seed Ethiopian tax brackets, default admin/bank officer accounts, and sample companies/payrolls:
+Update `backend/.env` with your database credentials, then run migrations and seeders:
 
 ```bash
 php artisan migrate --seed
@@ -154,8 +149,6 @@ php artisan serve
 php artisan queue:work
 ```
 
-> **Tip:** You can also use Laravel's `composer run dev` inside `backend/` to launch `php artisan serve`, `queue:listen`, `pail`, and backend Vite concurrently.
-
 ### Frontend Setup (React + Vite)
 
 ```bash
@@ -164,29 +157,23 @@ npm install
 cp .env.example .env
 ```
 
-Ensure `frontend/.env` points to your running Laravel API:
-
-```env
-VITE_API_URL=http://localhost:8000/api
-```
-
-Start the development server:
+Ensure `frontend/.env` points to your running Laravel API (`VITE_API_URL=http://localhost:8000/api`) and start the dev server:
 
 ```bash
 npm run dev
 ```
 
-The frontend will be available at `http://localhost:5173` (matching the default `FRONTEND_URL` in `backend/.env.example`).
+The frontend will be available at `http://localhost:5173`.
 
 ---
 
 ## Seeded Test Accounts
 
-Running `php artisan migrate --seed` populates the following accounts via `BankOfficerSeeder` and `TestDataSeeder`:
+Running `php artisan migrate --seed` populates the following local test accounts via `BankOfficerSeeder` and `TestDataSeeder`:
 
 | Role | Email | Password | Notes |
 | --- | --- | --- | --- |
-| **Admin** | `admin@solopay.et` | `Admin@SoloPay2026!` | Manages bank officer accounts |
+| **Admin** | `admin@solopay.et` | `Admin@SoloPay2026!` | Manages bank officers, companies & system logs |
 | **Bank Officer** | `officer@cbe.et` | `Bank@SoloPay2026!` | Reviews/approves/rejects submitted batches |
 | **HR Manager (Habesha Tech)** | `hr@habeshatech.et` | `HRPassword123!` | Has 1 processed batch (`2026-04`) & 1 submitted batch (`2026-05`) |
 | **HR Manager (Selam Trading)** | `hr@selamtrading.et` | `HRPassword123!` | Has 1 rejected batch (`2026-04`) to test resubmission |
@@ -202,15 +189,15 @@ Key environment variables in `backend/.env`:
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `FRONTEND_URL` | `http://localhost:5173` | Allowed CORS origin(s) (comma-separated) and login link base URL |
+| `VITE_ENABLE_DEMO` (frontend) | `false` (`true` in local `.env`) | Shows/hides the "Try Live Demo" multi-role switcher on the landing page |
+| `FRONTEND_URL` | `http://localhost:5173` | Allowed CORS origin(s) and password-reset / welcome-email base URL |
 | `PAYROLL_EMPLOYEE_PENSION_RATE` | `7` | Employee pension deduction percentage (on basic salary) |
 | `PAYROLL_EMPLOYER_PENSION_RATE` | `11` | Employer pension contribution percentage (on basic salary) |
-| `PAYROLL_TAXABLE_COMPONENTS` | `basic_salary,transport_allowance,housing_allowance,position_allowance,overtime_pay,bonus` | Comma-separated salary components included in taxable income |
+| `PAYROLL_TAXABLE_COMPONENTS` | `basic_salary,transport_allowance,housing_allowance,position_allowance,overtime_pay,bonus` | Comma-separated taxable salary components |
 | `PAYROLL_DEFAULT_CURRENCY` | `ETB` | Default payroll currency |
+| `BANK_DRIVER` | `simulated` | Bank disbursement driver: `simulated`, `cbe`, or `awash` |
 | `SMS_DRIVER` | `log` | SMS provider: `log`, `africastalking`, or `afromessage` |
 | `SMS_SENDER_ID` | `SoloPay` | Default SMS sender ID |
-| `AFRICASTALKING_USERNAME` / `AFRICASTALKING_API_KEY` | `sandbox` / empty | Africa's Talking credentials |
-| `AFROMESSAGE_TOKEN` / `AFROMESSAGE_SENDER_ID` | empty / `SoloPay` | AfroMessage gateway credentials |
 
 ---
 
@@ -228,52 +215,46 @@ All endpoints are prefixed with `/api`. Protected routes require `Authorization:
 
 ### HR Endpoints (`role:hr`)
 - `GET /companies`, `GET /companies/{company}`, `PUT|PATCH /companies/{company}` — View & update own company
-- `GET /employees`, `POST /employees`, `GET /employees/{employee}`, `PUT|PATCH /employees/{employee}`, `DELETE /employees/{employee}` — Employee management (soft-deactivation)
-- `GET /employees/template` — Download CSV import template
-- `POST /employees/import` — Bulk import employees from CSV
-- `POST /payroll/preview` — Preview payroll totals & adjustments
-- `POST /payroll/submit` — Submit monthly payroll batch (`YYYY-MM`)
-- `POST /payroll/{payrollBatch}/resubmit` — Recalculate and resubmit a rejected batch
-- `GET /payroll`, `GET /payroll/{payrollBatch}` — List and inspect company payroll batches
-- `GET /payroll/{payrollBatch}/export/register` — Master Payroll Register CSV
-- `GET /payroll/{payrollBatch}/export/era-tax` — ERA Schedule "A" Tax Return CSV
-- `GET /payroll/{payrollBatch}/export/pension` — POESSA / PSSSA Pension Schedule CSV
-- `GET /payroll/{payrollBatch}/export/bank-disbursement` — Bank Bulk Disbursement CSV
+- `GET /employees`, `GET /employees/{employee}`, `GET /employees/template` — Paginated employee list (`?status=`, `?search=`), detail, CSV template
+- `POST /employees`, `POST /employees/import`, `PUT|PATCH /employees/{employee}`, `DELETE /employees/{employee}`, `POST /employees/{employee}/reactivate`, `POST /employees/{employee}/toggle-login` — Employee lifecycle management (requires active company)
+- `POST /payroll/preview`, `GET /payroll`, `GET /payroll/{payrollBatch}` — Preview calculations and inspect paginated batches
+- `POST /payroll/draft`, `PUT /payroll/{payrollBatch}`, `DELETE /payroll/{payrollBatch}`, `POST /payroll/submit`, `POST /payroll/{payrollBatch}/resubmit` — Draft, submit, and resubmit payroll batches (requires active company)
+- `GET /payroll/{payrollBatch}/export/{register|era-tax|pension|bank-disbursement}` — Compliance & banking CSV exports
 
 ### Bank Officer Endpoints (`role:bank_officer`)
-- `GET /bank/pending` — List submitted payroll batches awaiting review
-- `GET /bank/history` — List processed and rejected payroll batches
-- `POST /bank/approve/{payrollBatch}` — Approve and process batch disbursement + SMS queue
-- `POST /bank/reject/{payrollBatch}` — Reject batch with `rejection_reason`
-- `GET /bank/{payrollBatch}/export/disbursement` — Bank Bulk Disbursement CSV
-- `GET /bank/{payrollBatch}/export/register` — Master Payroll Register CSV
+- `GET /bank/pending`, `GET /bank/history` — Paginated, searchable submitted and historical batches
+- `POST /bank/approve/{payrollBatch}`, `POST /bank/reject/{payrollBatch}`, `POST /bank/retry/{payrollBatch}` — Process disbursement, reject with reason, or retry failed transfers
+- `GET /bank/{payrollBatch}/export/{disbursement|register}` — Bank disbursement & payroll register CSV exports
 
 ### Admin Endpoints (`role:admin`)
-- `GET /admin/bank-officers` — List bank officer accounts
-- `POST /admin/bank-officers` — Create a new bank officer (auto-generates temporary password)
-- `DELETE /admin/bank-officers/{user}` — Remove a bank officer account
+- `GET /admin/bank-officers`, `POST /admin/bank-officers`, `DELETE /admin/bank-officers/{user}` — Bank officer account management
+- `GET /admin/companies`, `POST /admin/companies/{company}/toggle-status` — Company oversight and suspension/activation
+- `GET /admin/audit-logs`, `GET /admin/sms-logs`, `POST /admin/sms-logs/{smsLog}/retry`, `GET /admin/transaction-logs` — System audit, SMS retry, and masked transaction monitoring
 
 ### Employee Endpoints (`role:employee`)
-- `GET /employee/me` — Retrieve authenticated employee's profile and salary records
+- `GET /employee/me` — Retrieve authenticated employee's profile and salary records with payroll batch periods
 
 ---
 
-## Testing
+## Testing & CI
 
-The backend includes unit tests covering Ethiopian PAYE brackets and payroll calculations, CSV employee import parsing/validation, and SMS gateway drivers:
+Backend unit & feature test suites:
 
 ```bash
 cd backend
-php artisan test
+php vendor/bin/phpunit --no-coverage
 ```
 
-Frontend linting and production build:
+Frontend ESLint, SSR smoke tests, and production build:
 
 ```bash
 cd frontend
 npm run lint
+npm test
 npm run build
 ```
+
+GitHub Actions automatically runs both backend and frontend suites on pushes and pull requests via [.github/workflows/ci.yml](.github/workflows/ci.yml).
 
 ---
 
@@ -282,6 +263,7 @@ npm run build
 Operational guides and production templates are available in `backend/docs/`:
 
 - [Deployment Checklist](backend/docs/DEPLOYMENT.md) — Supervisor & systemd queue worker configuration
+- [AWS Deployment Guide](backend/docs/AWS_DEPLOYMENT.md) — EC2/Lightsail Nginx + PHP-FPM + SSL + Portfolio Demo & SaaS transition
 - [Operational Notes](backend/docs/OPERATIONAL.md) — Audit logging, encrypted bank accounts, configurable payroll rules, and pagination guidance
 - [Backup Strategy](backend/docs/BACKUP.md) — Database backup and restoration strategy
 - [Production Environment Template](backend/env.production.example) — Production `.env` baseline
@@ -290,8 +272,9 @@ Operational guides and production templates are available in `backend/docs/`:
 
 ## Security Highlights
 
-- **Encryption at Rest**: `bank_account_number` fields on `Company` and `Employee` models use Laravel's `encrypted` cast.
-- **Tenant Isolation**: HR endpoints strictly scope queries and mutations to `auth()->user()->company_id` and abort with `403` on cross-company access attempts.
+- **Encryption at Rest**: `bank_account_number` (`Company`, `Employee`) and `from_account` / `to_account` (`TransactionLog`) use Laravel's `encrypted` cast backed by `TEXT` columns.
+- **Tenant Isolation**: HR endpoints strictly scope queries, adjustments, and mutations to `auth()->user()->company_id` and abort with `403` on cross-company access attempts.
+- **Suspended Company Enforcement**: `CheckActiveCompany` middleware blocks HR mutations (`403`) when a company is suspended.
 - **Rate Limiting**: Public registration and login/password-reset routes are throttled in `AppServiceProvider`.
-- **Audit Logging**: Sensitive operations (employee creation/import/updates/deactivation, company updates, payroll submission/approval/rejection/resubmission, bank officer management) are recorded in `audit_logs` via `AuditLogger`.
+- **Audit Logging**: Sensitive operations are recorded in `audit_logs` via `AuditLogger`.
 - **Forced First-Login Password Change**: Newly provisioned employee and bank officer accounts are flagged with `must_change_password = true`.

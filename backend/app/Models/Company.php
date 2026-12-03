@@ -37,4 +37,9 @@ class Company extends Model
     {
         return $this->hasMany(Employee::class);
     }
+
+    public function payrollBatches()
+    {
+        return $this->hasMany(PayrollBatch::class);
+    }
 }

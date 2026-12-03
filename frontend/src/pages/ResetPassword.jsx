@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { useNavigate, useSearchParams, Link } from 'react-router-dom'
 import api from '../api/axios'
 
@@ -6,23 +6,23 @@ function ResetPassword() {
   const [searchParams]  = useSearchParams()
   const navigate        = useNavigate()
 
+  const initialToken = searchParams.get('token') || ''
+  const initialEmail = decodeURIComponent(searchParams.get('email') || '')
+
   const [form, setForm] = useState({
-    token:                 searchParams.get('token') || '',
+    token:                 initialToken,
     // decodeURIComponent handles %40 → @ and other encoded chars in the URL
-    email:                 decodeURIComponent(searchParams.get('email') || ''),
+    email:                 initialEmail,
     password:              '',
     password_confirmation: '',
   })
-  const [error, setError]     = useState('')
+  const [error, setError]     = useState(
+    !initialToken || !initialEmail
+      ? 'Invalid or missing reset link. Please request a new one.'
+      : ''
+  )
   const [loading, setLoading] = useState(false)
   const [success, setSuccess] = useState(false)
-
-  useEffect(() => {
-    // If no token in URL, the link is invalid
-    if (!form.token || !form.email) {
-      setError('Invalid or missing reset link. Please request a new one.')
-    }
-  }, [])
 
   const handleChange = (e) => {
     setForm({ ...form, [e.target.name]: e.target.value })

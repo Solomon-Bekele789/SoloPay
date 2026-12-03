@@ -211,6 +211,9 @@ export default function Register() {
       <div style={styles.bgPattern}></div>
 
       <div style={styles.card}>
+        <div style={{ marginBottom: '10px' }}>
+          <Link to="/" style={{ ...styles.link, fontSize: '12px' }}>← Back to SoloPay Website</Link>
+        </div>
 
         {/* Header */}
         <div style={styles.header}>
